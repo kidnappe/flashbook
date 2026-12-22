@@ -1,6 +1,5 @@
 package com.flashcard.app.ui
 
-import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
@@ -16,7 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -25,6 +24,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.flashcard.app.core.AppKernel
+import com.flashcard.app.core.fsrs.Rating
 import com.flashcard.app.model.Book
 import com.flashcard.app.model.BooksRepository
 import com.flashcard.app.model.Card
@@ -43,41 +44,72 @@ private sealed interface AppScreen {
 }
 
 @Composable
-fun FlashcardApp(cards: List<Card>) {
+fun FlashcardApp(kernel: AppKernel) {
+    val cards = kernel.cards
     if (cards.isEmpty()) return
-    val n = cards.size
+    val cardById = remember(cards) { cards.associateBy { it.id } }
     val context = LocalContext.current
     val books = remember { BooksRepository.load(context) }
     val methodologyBook = books.firstOrNull { it.id == "methodology" }
+    val meta = kernel.meta
+    val review = kernel.review
+
     var screen by remember { mutableStateOf<AppScreen>(AppScreen.Review) }
     var readerReturn by remember { mutableStateOf<AppScreen>(AppScreen.Review) }
     var reviewReturn by remember { mutableStateOf<AppScreen?>(null) }
     val reviewVisible = screen is AppScreen.Review
-    val prefs = remember {
-        context.getSharedPreferences("flashcard_prefs", Context.MODE_PRIVATE)
-    }
-    var shelfOpenMode by remember {
-        mutableStateOf(ShelfOpenMode.fromId(prefs.getString("shelf_open_mode", null)))
-    }
 
+    var shelfOpenMode by remember {
+        mutableStateOf(ShelfOpenMode.fromId(meta.get("ui.shelf_open_mode")))
+    }
     var mode by remember {
-        mutableStateOf(CarouselMode.fromId(prefs.getString("carousel_mode", null)))
+        mutableStateOf(CarouselMode.fromId(meta.get("ui.carousel_mode")))
     }
     val position = remember { Animatable(0f, Float.VectorConverter) }
     var dragSlides by remember { mutableFloatStateOf(0f) }
     var flippedIndex by remember { mutableStateOf<Int?>(null) }
-    var mastered by remember {
-        mutableStateOf(
-            setOf(1, 3, 4, 6, 8, 11, 13, 15, 18, 20, 23, 26, 29).filter { it < n }.toSet()
-        )
+
+    val initialNow = remember { System.currentTimeMillis() }
+    val initialQueue = remember { review.buildQueue(initialNow) }
+    var queueIds by remember { mutableStateOf(initialQueue) }
+    var waitingDue by remember {
+        mutableStateOf(if (initialQueue.isEmpty()) review.nextWaitingDue(initialNow) else null)
     }
-    var autoOn by remember { mutableStateOf(true) }
+    var nowTick by remember { mutableLongStateOf(initialNow) }
+    var stats by remember { mutableStateOf(review.stats(initialNow)) }
+    var masteredIds by remember { mutableStateOf(review.masteredIds()) }
+    var cardShownAt by remember { mutableLongStateOf(initialNow) }
+    var autoOn by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
-    var todayReviews by remember { mutableIntStateOf(18) }
     val scope = rememberCoroutineScope()
 
+    val queueCards = remember(queueIds, cardById) { queueIds.mapNotNull { cardById[it] } }
+    val n = queueCards.size
     val displayPos = position.value + dragSlides
-    val centerIndex = mod(displayPos.roundToInt(), n)
+    val centerIndex = if (n > 0) mod(displayPos.roundToInt(), n) else 0
+    val masteredIndices = remember(queueCards, masteredIds) {
+        queueCards.mapIndexedNotNull { index, card ->
+            if (card.id in masteredIds) index else null
+        }.toSet()
+    }
+
+    fun refreshStats(now: Long) {
+        stats = review.stats(now)
+        masteredIds = review.masteredIds()
+    }
+
+    fun startSession(includeEarlyLearning: Boolean = false) {
+        val now = System.currentTimeMillis()
+        val queue = review.buildQueue(now, includeEarlyLearning)
+        queueIds = queue
+        waitingDue = if (queue.isEmpty()) review.nextWaitingDue(now) else null
+        flippedIndex = null
+        dragSlides = 0f
+        nowTick = now
+        scope.launch { position.snapTo(0f) }
+        refreshStats(now)
+        autoOn = false
+    }
 
     fun snapTo(target: Int) {
         val start = position.value + dragSlides
@@ -87,11 +119,6 @@ fun FlashcardApp(cards: List<Card>) {
             position.snapTo(start)
             position.animateTo(target.toFloat(), spec)
         }
-    }
-
-    fun stepCard(delta: Int) {
-        flippedIndex = null
-        snapTo(position.value.roundToInt() + delta)
     }
 
     fun goToCard(targetIndex: Int) {
@@ -104,14 +131,58 @@ fun FlashcardApp(cards: List<Card>) {
         snapTo(base + diff)
     }
 
-    LaunchedEffect(centerIndex) {
+    fun submitRating(rating: Rating) {
+        autoOn = false
+        val idx = centerIndex
+        val card = queueCards.getOrNull(idx) ?: return
+        val now = System.currentTimeMillis()
+        val elapsed = (now - cardShownAt).coerceAtLeast(0L)
+        review.rate(card.id, rating, now, elapsed)
+        val remaining = queueIds.toMutableList()
+        if (idx in remaining.indices) remaining.removeAt(idx)
+        flippedIndex = null
+        dragSlides = 0f
+        refreshStats(now)
+        if (remaining.isEmpty()) {
+            val refreshed = review.buildQueue(now)
+            if (refreshed.isNotEmpty()) {
+                queueIds = refreshed
+                waitingDue = null
+            } else {
+                queueIds = emptyList()
+                waitingDue = review.nextWaitingDue(now)
+            }
+            scope.launch { position.snapTo(0f) }
+        } else {
+            queueIds = remaining
+            waitingDue = null
+            val nextIdx = if (idx >= remaining.size) 0 else idx
+            scope.launch { position.snapTo(nextIdx.toFloat()) }
+        }
+    }
+
+    LaunchedEffect(centerIndex, queueIds) {
+        cardShownAt = System.currentTimeMillis()
         if (flippedIndex != null && flippedIndex != centerIndex) {
             flippedIndex = null
         }
     }
 
+    LaunchedEffect(waitingDue) {
+        val due = waitingDue ?: return@LaunchedEffect
+        while (true) {
+            val now = System.currentTimeMillis()
+            nowTick = now
+            if (now >= due) {
+                startSession()
+                break
+            }
+            delay(500)
+        }
+    }
+
     LaunchedEffect(autoOn, mode, n, reviewVisible) {
-        if (autoOn && reviewVisible) {
+        if (autoOn && reviewVisible && n > 1) {
             while (true) {
                 delay(3000)
                 val start = position.value + dragSlides
@@ -164,64 +235,64 @@ fun FlashcardApp(cards: List<Card>) {
                 }
             )
             Box(Modifier.fillMaxWidth().weight(1f)) {
-                CarouselStage(
-                    cards = cards,
-                    position = position,
-                    dragSlides = dragSlides,
-                    mode = mode,
-                    flippedIndex = flippedIndex,
-                    mastered = mastered,
-                    onDragSlides = { dragSlides = it },
-                    onSnap = { target -> snapTo(target) },
-                    onInteraction = { if (autoOn) autoOn = false },
-                    onTapCard = { idx ->
-                        if (autoOn) autoOn = false
-                        val cur = mod((position.value + dragSlides).roundToInt(), n)
-                        if (idx == cur) {
-                            flippedIndex = if (flippedIndex == idx) null else idx
-                        } else {
-                            goToCard(idx)
-                        }
-                    },
-                    onSourceTap = { idx ->
-                        val card = cards.getOrNull(idx) ?: return@CarouselStage
-                        val anchor = Regex("b\\d{5}").find(card.source)?.value
-                        openReader(methodologyBook, anchor, card.page, AppScreen.Review)
-                    },
-                    modifier = Modifier.fillMaxSize().padding(bottom = 74.dp)
-                )
+                val due = waitingDue
+                when {
+                    queueCards.isNotEmpty() -> CarouselStage(
+                        cards = queueCards,
+                        position = position,
+                        dragSlides = dragSlides,
+                        mode = mode,
+                        flippedIndex = flippedIndex,
+                        mastered = masteredIndices,
+                        onDragSlides = { dragSlides = it },
+                        onSnap = { target -> snapTo(target) },
+                        onInteraction = { if (autoOn) autoOn = false },
+                        onTapCard = { idx ->
+                            if (autoOn) autoOn = false
+                            val cur = mod((position.value + dragSlides).roundToInt(), n)
+                            if (idx == cur) {
+                                flippedIndex = if (flippedIndex == idx) null else idx
+                            } else {
+                                goToCard(idx)
+                            }
+                        },
+                        onSourceTap = { idx ->
+                            val card = queueCards.getOrNull(idx) ?: return@CarouselStage
+                            val anchor = Regex("b\\d{5}").find(card.source)?.value
+                            openReader(methodologyBook, anchor, card.page, AppScreen.Review)
+                        },
+                        modifier = Modifier.fillMaxSize().padding(bottom = 74.dp)
+                    )
+
+                    due != null -> WaitingView(
+                        dueAt = due,
+                        now = nowTick,
+                        onStartNow = { startSession(includeEarlyLearning = true) },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    else -> TodayCompleteView(stats = stats, modifier = Modifier.fillMaxSize())
+                }
             }
         }
 
-        RatingBar(
-            onKnow = {
-                autoOn = false
-                mastered = mastered + centerIndex
-                todayReviews += 1
-                stepCard(1)
-            },
-            onFuzzy = {
-                autoOn = false
-                todayReviews += 1
-                stepCard(1)
-            },
-            onForgot = {
-                autoOn = false
-                mastered = mastered - centerIndex
-                todayReviews += 1
-                stepCard(1)
-            },
-            modifier = Modifier.align(Alignment.BottomCenter)
-        )
+        if (queueCards.isNotEmpty()) {
+            RatingBar(
+                onKnow = { submitRating(Rating.GOOD) },
+                onFuzzy = { submitRating(Rating.HARD) },
+                onForgot = { submitRating(Rating.AGAIN) },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
 
         SettingsSheet(
             visible = settingsOpen,
-            stats = StatsUi(mastered.size, n, todayReviews),
+            stats = StatsUi(stats.mastered, stats.total, stats.todayReviews),
             currentMode = mode,
             onSelectMode = { newMode ->
                 if (newMode != mode) {
                     mode = newMode
-                    prefs.edit().putString("carousel_mode", newMode.id).apply()
+                    meta.put("ui.carousel_mode", newMode.id)
                 }
                 settingsOpen = false
             },
@@ -241,13 +312,12 @@ fun FlashcardApp(cards: List<Card>) {
                             ShelfOpenMode.READ
                         }
                         shelfOpenMode = next
-                        prefs.edit().putString("shelf_open_mode", next.id).apply()
+                        meta.put("ui.shelf_open_mode", next.id)
                     },
                     onOpenBook = { book ->
                         if (shelfOpenMode == ShelfOpenMode.CARDS) {
                             if (book.id == methodologyBook?.id && cards.isNotEmpty()) {
-                                flippedIndex = null
-                                autoOn = false
+                                startSession()
                                 reviewReturn = AppScreen.Shelf
                                 screen = AppScreen.Review
                             } else {

@@ -294,14 +294,20 @@ fun CarouselStage(
         }
 
         val slots = buildList {
+            // 队列张数少于 9 时同一张卡可能被多个 k 命中，按 idx 去重并保留偏移最小的一份
+            val seen = HashMap<Int, Triple<Int, Float, SlotPose>>()
             for (k in -4..4) {
                 val idx = mod(base + k, count)
                 val d = circularOffset(idx, displayPos, count)
                 val pose = poseFor(mode, d, cardWpx, cardHpx, densityScale, frac)
                 if (pose.visible && pose.alpha > 0.01f) {
-                    add(Triple(idx, d, pose))
+                    val existing = seen[idx]
+                    if (existing == null || abs(d) < abs(existing.second)) {
+                        seen[idx] = Triple(idx, d, pose)
+                    }
                 }
             }
+            addAll(seen.values)
         }
 
         slots.forEach { (idx, _, pose) ->

@@ -6,7 +6,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.flashcard.app.model.CardsRepository
+import androidx.compose.runtime.remember
+import com.flashcard.app.core.AppKernel
 import com.flashcard.app.ui.FlashcardApp
 
 class MainActivity : ComponentActivity() {
@@ -17,8 +18,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         )
         setContent {
-            val cards = CardsRepository.load(this)
-            FlashcardApp(cards = cards)
+            val kernel = remember { AppKernel.get(this@MainActivity) }
+            FlashcardApp(kernel = kernel)
         }
     }
 }

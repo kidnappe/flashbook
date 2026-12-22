@@ -1,9 +1,10 @@
 # 闪卡复习 App 交接文档
 
 > 交接时间：2026-12-22  
-> 当前阶段：**纯前端（Kotlin + Jetpack Compose）已完成可运行版本；内核（FSRS、SQLite、概念网络、大模型、局域网同步）尚未接入。**  
+> 当前阶段：**内核第一阶段已完成：SQLite 存储 + FSRS-6 调度 + 队列驱动复习；概念网络、大模型、局域网同步待接入。**  
 > 工程目录：`E:\code\book\flashcard-android`  
-> 包名：`com.flashcard.app`
+> 包名：`com.flashcard.app`  
+> Git：已初始化（`main` 分支），基线提交 `a906db0`
 
 ---
 
@@ -11,10 +12,13 @@
 
 ### 1.1 已完成并验证
 
-- **复习主场景（卡片模式）**
-  - 30 张试点卡（《思想政治教育方法论》专项），数据在 `assets/cards.json`。
-  - 9 种轮转样式，默认 `02 封面流`（`COVERFLOW`），可在设置页切换并持久化。
-  - 卡片点击翻转；自动演示开关；底部毛玻璃/半透明三按钮：认识 / 模糊 / 忘记了。
+- **复习主场景（卡片模式，队列驱动）**
+  - 30 张试点卡（《思想政治教育方法论》专项），数据在 `assets/cards.json`，首次启动同步进 SQLite `cards` 表。
+  - 9 种轮转样式，默认 `02 封面流`（`COVERFLOW`），可在设置页切换并持久化到 `app_meta`。
+  - 卡片点击翻转；自动演示开关（默认关闭）；底部毛玻璃/半透明三按钮：认识=Good / 模糊=Hard / 忘记了=Again。
+  - **今日队列**：到期 Learning/Relearning → 到期 Review → 新卡（每日上限 20）；评分后写 `review_logs` + 更新 `card_states` 并推进下一张。
+  - 队列耗尽时：若有 10 分钟内到期的学习卡显示“记忆巩固中”倒计时页（可点“立即复习”提前）；否则显示“今日复习完成”页。
+  - 设置统计改为数据库查询：今日复习=当天去重卡片数；已掌握=Review 状态且 FSRS 间隔 ≥ 21 天。
   - 卡片底部出处（如 `p.170—171`）点击可打开对应 Markdown 书籍并跳到对应锚点，锚点内容金色高亮闪烁。
 - **书架页**
   - 顶部个人统计卡：已购、在读、笔记、阅读时长；统计来自阅读进度存储。
@@ -52,12 +56,17 @@
 
 ### 1.3 已知说明 / 待办
 
-- **尚未接入内核**：无 FSRS 调度、无 SQLite、无概念网络/子概念跳转、无大模型、无局域网双端同步。
+- **内核已完成（阶段一）**：
+  - SQLite（框架 `SQLiteOpenHelper`，零新依赖）：`cards / card_states / review_logs / reading_progress / app_meta`。
+  - FSRS-6 纯 Kotlin 引擎（`core/fsrs/Fsrs.kt`，21 个官方默认权重，保留率 0.9，fuzz）+ 混合学习步骤（Again→10 分钟后重现）。
+  - 首次启动把旧 `SharedPreferences`（阅读进度、轮转模式、书架模式、阅读器偏好）迁移进 SQLite，旧文件保留；`reading_progress_v1` / `reader_prefs_v1` / `flashcard_prefs` 不再读写。
+  - 复习日志只追加、UUID 主键、带 `device_id`，为后续局域网同步预留。
+- **尚未接入**：概念网络（`cards.links_json` 列已预留）、大模型/RAG、局域网双端同步。
 - 卡片目前只有《思想政治教育方法论》一个 deck（30 张）；其余三本书在卡片模式点击会提示暂无卡片。
-- 阅读进度/设置目前用 `SharedPreferences` 存 JSON，不是数据库。
 - 仿真翻页为自研滚筒卷页实现，后续可按效果继续打磨或评估集成 PTQFlipper。
-- 无自动化测试、无 Git 仓库（`flashcard-android` 与 `E:\code\book` 均未初始化 git）。
-- 模拟器 SharedPreferences 中留有测试状态（如某本书读到约 44%、书架为卡片模式）；要干净演示可 `adb shell pm clear com.flashcard.app`。
+- 自动化测试目前是 JVM 单测（20 条：FSRS、调度、队列规划），DAO 迁移逻辑靠模拟器实测。
+- Git 仓库只初始化在 `flashcard-android`；`E:\code\book` 根目录（PDF、OCR 缓存、`.venv_ocr`）未入库。
+- 模拟器已重置为干净复习状态（阅读进度保留：方法论 44%、马哲 3%），可直接测试队列。
 
 ---
 
@@ -135,20 +144,39 @@ flashcard-android/
 │     │  └─ books/*.md                  # 4 本带页码/锚点标记的 Markdown
 │     ├─ java/com/flashcard/app/
 │     │  ├─ MainActivity.kt
+│     │  ├─ core/
+│     │  │  ├─ AppKernel.kt             # 内核入口：DB、迁移、device_id、卡片同步、ReviewRepository
+│     │  │  ├─ fsrs/Fsrs.kt             # FSRS-6 纯算法（Rating、MemoryState、FsrsEngine）
+│     │  │  ├─ review/
+│     │  │  │  ├─ ReviewScheduler.kt    # 混合学习步骤调度（CardState/ReviewState/ScheduleResult）
+│     │  │  │  ├─ ReviewQueuePlanner.kt # 今日队列规划（纯函数）
+│     │  │  │  └─ ReviewRepository.kt   # 队列/评分/统计/等待到期查询
+│     │  │  └─ db/
+│     │  │     ├─ AppDatabase.kt        # SQLiteOpenHelper + 建表
+│     │  │     ├─ FlashcardDao.kt       # cards/card_states/review_logs 读写
+│     │  │     ├─ ReadingDao.kt         # reading_progress 读写
+│     │  │     ├─ MetaDao.kt            # app_meta 键值
+│     │  │     └─ PrefsMigrator.kt      # SharedPreferences → SQLite 一次性迁移
 │     │  ├─ model/
-│     │  │  ├─ Card.kt                  # Card + CardsRepository（JSONObject 读 cards.json）
+│     │  │  ├─ Card.kt                  # Card + CardsRepository（assets 解析并同步 DB）
 │     │  │  ├─ Book.kt                  # Book + BooksRepository + MdParser + MdLine/ParsedBook
-│     │  │  └─ ReadingStore.kt          # ReadingProgress / ReaderPrefs 及 SharedPreferences 读写
+│     │  │  └─ ReadingStore.kt          # ReadingProgress / ReaderPrefs，底层走 SQLite DAO
 │     │  └─ ui/
-│     │     ├─ FlashcardApp.kt          # 根 Composable、AppScreen 状态机、模式切换、页面路由
-│     │     ├─ Carousel.kt              # 9 种卡片轮转几何/动效 + 手势
+│     │     ├─ FlashcardApp.kt          # 根 Composable、AppScreen 状态机、队列驱动评分、页面路由
+│     │     ├─ Carousel.kt              # 9 种卡片轮转几何/动效 + 手势（含小队列去重）
 │     │     ├─ CardFace.kt              # 卡片正反面
 │     │     ├─ Components.kt            # TopBar、RatingBar、SettingsSheet 等组件
+│     │     ├─ ReviewStatus.kt          # 今日复习完成页、记忆巩固等待页
 │     │     ├─ Theme.kt                 # 全局颜色、CarouselMode、springFor、mod
 │     │     ├─ ShelfScreen.kt           # 书架页、3D 书架轮转、网格、搜索、ShelfOpenMode
 │     │     ├─ ReaderScreen.kt          # 阅读器主体（分页/滚动、面板、翻页、搜索、进度）
 │     │     ├─ MdPagination.kt          # 分页算法 buildScrollBook/paginateBook 及数据结构
 │     │     └─ ReaderTheme.kt           # 纸张主题、PageTurnStyle、ReaderFont、排版、纸纹背景
+│     └─ test/java/com/flashcard/app/core/
+│        ├─ fsrs/FsrsTest.kt            # FSRS-6 公式单测（8 条）
+│        └─ review/
+│           ├─ ReviewSchedulerTest.kt   # 调度/学习步骤/fuzz 单测（7 条）
+│           └─ ReviewQueuePlannerTest.kt # 队列规划单测（5 条）
 │     └─ res/
 │        ├─ drawable/ic_ip_*.xml        # IconPark 生成图标（19 个）
 │        ├─ drawable/ic_mode_cards.xml  # 自绘卡片模式图标
@@ -164,11 +192,14 @@ Kotlin 源码统计（2026-12-22）：13 个 `.kt` 文件，约 5,572 行；无 
   - `<!--p.170-->`：页码标记；`Book.printedPage(mdPage)` 按 `pageOffset` 换算教材页码（《思想政治教育方法论》`pageOffset=11`）。
   - `<!--b01244-->`：锚点标记，归属其后的块。
 - `books.json` 字段：`id/title/subtitle/author/asset/pages/pageOffset/coverStart/coverEnd/coverText/format`。
-- `cards.json` 字段：顶层 `deck/book/cards`；卡片 `id/title/content/prompt/analysis/kind/chapter/page/source`。
-- 持久化 Key：
-  - `flashcard_prefs`：`carousel_mode`、`shelf_open_mode`。
-  - `reader_prefs_v1`：`themeId`、`dayThemeId`、`fontSize`、`lineSpacing`、`fontFamilyId`、`pageTurnId`（旧的 `brightness` 已废弃并忽略）。
-  - `reading_progress_v1`：按 `bookId` 存 JSON：`anchor/blockIndex/percent/seconds/updatedAt`。
+- `cards.json` 字段：顶层 `deck/book/bookId/cards`；卡片 `id/title/content/prompt/analysis/kind/chapter/page/source`（可选 `links` 数组，解析后存 `cards.links_json`）。
+- 持久化（SQLite `flashcard.db`，v1）：
+  - `cards`：卡片内容（启动时按 assets 覆盖同步，`links_json` 为概念网络预留）。
+  - `card_states`：FSRS 状态（`state` 0=New/1=Learning/2=Review/3=Relearning、`stability`、`difficulty`、`due`、`last_review`、`reps`、`lapses`、`step`）。
+  - `review_logs`：只追加日志（UUID 主键、`rating`、前后状态、`review_at`、`elapsed_ms`、`device_id`）。
+  - `reading_progress`：`book_id` 主键 + `anchor/block_index/percent/seconds/updated_at`。
+  - `app_meta`：键值；`ui.carousel_mode`、`ui.shelf_open_mode`、`reader.themeId/dayThemeId/fontSize/lineSpacing/fontFamilyId/pageTurnId`、`device_id`、`prefs_migrated`。
+- 旧 SharedPreferences（`flashcard_prefs` / `reader_prefs_v1` / `reading_progress_v1`）只在首次启动迁移时读取，之后不再写入。
 
 ### 3.2 关键实现注意点
 
@@ -178,14 +209,17 @@ Kotlin 源码统计（2026-12-22）：13 个 `.kt` 文件，约 5,572 行；无 
 - **翻页状态机**：`turnDirection(+1/-1)`、`turnProgress: Animatable<Float>`、`turning/draggingTurn/turnProgressOverride`；手势在 `awaitEachGesture` 内不能直接做 restricted suspension（`snapTo/animateTo`），松手后用 `scope.launch` 执行动画；每个 `BookPageView` 必须自带不透明 `PaperBackground`，否则翻页时两页文字重影。
 - **滚动阅读**：`buildScrollBook` 从 `ParsedBook` 非空行构建，`LazyColumn` 视口通过 `padding(top = statusTop + 62dp, bottom = navBottom + 142dp)` 限制在顶/底栏之间，内容不压到状态栏/工具栏；`snapshotFlow { firstVisibleItemIndex }` 同步 `currentBlockIndex`。
 - **阅读器系统栏**：进入 Reader 时将状态栏/导航栏图标设为浅色，离开恢复深色。
-- **书架模式**：`ShelfOpenMode` 枚举（`READ/CARDS`）存在 `ShelfScreen.kt`，持久化 key `shelf_open_mode`；卡片模式仅 `book.id == methodologyBook?.id` 时进入 Review，其他书 Toast。
+- **书架模式**：`ShelfOpenMode` 枚举（`READ/CARDS`）存在 `ShelfScreen.kt`，持久化 key 为 `app_meta.ui.shelf_open_mode`；卡片模式仅 `book.id == methodologyBook?.id` 时进入 Review（调用 `startSession()` 重建队列），其他书 Toast。
+- **队列驱动复习**：`FlashcardApp` 持有 `queueIds`（有序卡 id）与 `position`；评分后从队列移除当前卡并 `snapTo` 到同下标（末尾则回 0）；队列空时 `buildQueue()` 再查一次，仍空则看 `nextWaitingDue()` 决定等待页或完成页；`includeEarlyLearning=true` 用于“立即复习”。
+- **FSRS 接入点**：`ReviewScheduler.schedule()` 纯函数；New+Good 间隔=2 天、New+Hard=1 天、New+Again→Learning 10 分钟；Learning/Relearning+Hard/Good→Review；Review+Again→Relearning 且 `lapses+1`。
+- **小队列轮转**：`CarouselStage` 对 `k in -4..4` 命中的同一 idx 去重（保留偏移最小者），否则队列只剩 1–2 张时同卡会重复绘制；`FlashcardApp` 在队列为空时不渲染 Carousel/RatingBar。
+- **测试**：`gradle --no-daemon :app:testDebugUnitTest`（首次联网拉取 JUnit 4.13.2，之后可离线）；主流程构建仍可 `--offline`。
 
 ---
 
 ## 4. 下一步建议（按用户已规划方向）
 
-1. **接入内核**：优先 Kotlin 实现 FSRS 调度、SQLite/Room 存储卡片/复习记录/阅读进度；将当前 SharedPreferences 数据迁移。
-2. **概念网络**：卡片子概念/知识点关联与跨卡跳转；书本 md 页码锚点与卡片双向链接。
-3. **大模型接入**：在线模型问答 + 本地 RAG（基于教材 md）。
-4. **局域网双端同步**：手机 + 手机/平板，同一局域网内同步复习进度与设置。
-5. **工程化**：初始化 Git、补关键单元测试（MdParser/MdPagination/ReadingStore/FSRS）、清理模拟器测试数据前先导出验证。
+1. **概念网络**：在 `cards.json` 每张卡手工加 `links`（目标卡 id + 关系标签），同步进 SQLite `concept_links` 或复用 `links_json`；卡片详情/背面展示子概念并跳转卡片；可借鉴 `E:\code\ccp-spark-calendar\tools` 的数据治理模式——事实源 + 校验脚本（悬空 id/重复边/环检测）、候选边“启发式提名 + 模型预筛 + 引文程序验伪 + 人工终审”、相关推荐加权公式（标签 + TF-IDF 余弦 + 边）、力导向图聚焦脉络。
+2. **大模型接入**：统一 OpenAI 兼容客户端（在线 API / 局域网本地 Ollama 均可）；基于教材 md 分块 RAG，回答附 `p.N` + `bNNNNN` 出处。
+3. **局域网双端同步**：手机 + 手机/平板对称互起服务；`review_logs` 按 UUID 去重合并，`card_states`/进度/设置按 `updated_at + device_id` 合并。
+4. **继续工程化**：补 MdParser/MdPagination 单测；按需评估 DAO 仪器测试；维护 HANDOFF 与 Git 提交。

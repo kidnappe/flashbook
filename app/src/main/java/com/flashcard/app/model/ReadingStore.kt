@@ -1,7 +1,9 @@
 package com.flashcard.app.model
 
 import android.content.Context
-import org.json.JSONObject
+import com.flashcard.app.core.db.AppDatabase
+import com.flashcard.app.core.db.MetaDao
+import com.flashcard.app.core.db.ReadingDao
 
 data class ReadingProgress(
     val anchor: String?,
@@ -12,46 +14,14 @@ data class ReadingProgress(
 )
 
 object ReadingStore {
-    private const val PREFS = "reading_progress_v1"
+    fun loadAll(context: Context): Map<String, ReadingProgress> =
+        ReadingDao(AppDatabase.get(context)).loadAll()
 
-    fun loadAll(context: Context): Map<String, ReadingProgress> {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        return prefs.all.mapNotNull { (bookId, value) ->
-            val json = value as? String ?: return@mapNotNull null
-            parse(json)?.let { bookId to it }
-        }.toMap()
-    }
-
-    fun load(context: Context, bookId: String): ReadingProgress? {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        return prefs.getString(bookId, null)?.let(::parse)
-    }
+    fun load(context: Context, bookId: String): ReadingProgress? =
+        ReadingDao(AppDatabase.get(context)).load(bookId)
 
     fun save(context: Context, bookId: String, progress: ReadingProgress) {
-        val json = JSONObject().apply {
-            put("anchor", progress.anchor ?: JSONObject.NULL)
-            put("blockIndex", progress.blockIndex)
-            put("percent", progress.percent.toDouble())
-            put("seconds", progress.seconds)
-            put("updatedAt", progress.updatedAt)
-        }.toString()
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putString(bookId, json)
-            .apply()
-    }
-
-    private fun parse(json: String): ReadingProgress? = try {
-        val obj = JSONObject(json)
-        ReadingProgress(
-            anchor = if (obj.isNull("anchor")) null else obj.optString("anchor"),
-            blockIndex = obj.optInt("blockIndex", -1),
-            percent = obj.optDouble("percent", 0.0).toFloat().coerceIn(0f, 1f),
-            seconds = obj.optLong("seconds", 0L),
-            updatedAt = obj.optLong("updatedAt", 0L)
-        )
-    } catch (e: Exception) {
-        null
+        ReadingDao(AppDatabase.get(context)).save(bookId, progress)
     }
 
     fun formatDuration(seconds: Long): String {
@@ -72,29 +42,30 @@ data class ReaderPrefs(
 )
 
 object ReaderPrefsStore {
-    private const val PREFS = "reader_prefs_v1"
+    private const val PREFIX = "reader."
 
     fun load(context: Context): ReaderPrefs {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val meta = MetaDao(AppDatabase.get(context))
         return ReaderPrefs(
-            themeId = prefs.getString("themeId", "parchment") ?: "parchment",
-            dayThemeId = prefs.getString("dayThemeId", "parchment") ?: "parchment",
-            fontSize = prefs.getFloat("fontSize", 18f).coerceIn(14f, 24f),
-            lineSpacing = prefs.getFloat("lineSpacing", 1.75f).coerceIn(1.4f, 2.05f),
-            fontFamilyId = prefs.getString("fontFamilyId", "serif") ?: "serif",
-            pageTurnId = prefs.getString("pageTurnId", "simulation") ?: "simulation"
+            themeId = meta.get("${PREFIX}themeId") ?: "parchment",
+            dayThemeId = meta.get("${PREFIX}dayThemeId") ?: "parchment",
+            fontSize = meta.get("${PREFIX}fontSize")?.toFloatOrNull()?.coerceIn(14f, 24f) ?: 18f,
+            lineSpacing = meta.get("${PREFIX}lineSpacing")?.toFloatOrNull()?.coerceIn(1.4f, 2.05f) ?: 1.75f,
+            fontFamilyId = meta.get("${PREFIX}fontFamilyId") ?: "serif",
+            pageTurnId = meta.get("${PREFIX}pageTurnId") ?: "simulation"
         )
     }
 
     fun save(context: Context, prefs: ReaderPrefs) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putString("themeId", prefs.themeId)
-            .putString("dayThemeId", prefs.dayThemeId)
-            .putFloat("fontSize", prefs.fontSize)
-            .putFloat("lineSpacing", prefs.lineSpacing)
-            .putString("fontFamilyId", prefs.fontFamilyId)
-            .putString("pageTurnId", prefs.pageTurnId)
-            .apply()
+        MetaDao(AppDatabase.get(context)).putAll(
+            mapOf(
+                "${PREFIX}themeId" to prefs.themeId,
+                "${PREFIX}dayThemeId" to prefs.dayThemeId,
+                "${PREFIX}fontSize" to prefs.fontSize.toString(),
+                "${PREFIX}lineSpacing" to prefs.lineSpacing.toString(),
+                "${PREFIX}fontFamilyId" to prefs.fontFamilyId,
+                "${PREFIX}pageTurnId" to prefs.pageTurnId
+            )
+        )
     }
 }
