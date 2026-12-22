@@ -213,7 +213,7 @@ Kotlin 源码统计（2026-12-22）：13 个 `.kt` 文件，约 5,572 行；无 
 - **翻页状态机**：`turnDirection(+1/-1)`、`turnProgress: Animatable<Float>`、`turning/draggingTurn/turnProgressOverride`；手势在 `awaitEachGesture` 内不能直接做 restricted suspension（`snapTo/animateTo`），松手后用 `scope.launch` 执行动画；每个 `BookPageView` 必须自带不透明 `PaperBackground`，否则翻页时两页文字重影。
 - **滚动阅读**：`buildScrollBook` 从 `ParsedBook` 非空行构建，`LazyColumn` 视口通过 `padding(top = statusTop + 62dp, bottom = navBottom + 142dp)` 限制在顶/底栏之间，内容不压到状态栏/工具栏；`snapshotFlow { firstVisibleItemIndex }` 同步 `currentBlockIndex`。
 - **阅读器系统栏**：进入 Reader 时将状态栏/导航栏图标设为浅色，离开恢复深色。
-- **书架模式**：`ShelfOpenMode` 枚举（`READ/CARDS`）仍在 `ShelfScreen.kt`，但切换按钮已移到复习页顶栏左侧（`TopBar`），书架页头部不再有该按钮；持久化 key 为 `app_meta.ui.shelf_open_mode`。卡片模式下点击有卡片的书进入 Review 并调用 `startSession(bookId)`，无卡片的书 Toast。
+- **书架模式**：`ShelfOpenMode` 枚举（`READ/CARDS`）在 `ShelfScreen.kt`；切换按钮在**书架页左上角**与**复习页顶栏标题左侧**各有一个，共享同一状态（点击任一处同步更新，持久化 key `app_meta.ui.shelf_open_mode`）。卡片模式下点击有卡片的书进入 Review 并调用 `startSession(bookId)`，无卡片的书 Toast。
 - **书籍切换与多书隔离**：`ReviewRepository` 的 `stats/masteredIds/buildQueue/nextWaitingDue` 均按 `bookId` 过滤（`FlashcardDao.loadStates(bookId)` 等）；`FlashcardApp` 按 `cards.bookId` 过滤当前书卡片，切换书籍时重建队列与统计。
 - **队列驱动复习**：`FlashcardApp` 持有 `queueIds`（有序卡 id）与 `position`；评分后从队列移除当前卡并 `snapTo` 到同下标（末尾则回 0）；队列空时 `buildQueue()` 再查一次，仍空则看 `nextWaitingDue()` 决定等待页或完成页；`includeEarlyLearning=true` 用于“立即复习”。
 - **FSRS 接入点**：`ReviewScheduler.schedule()` 纯函数；New+Good 间隔=2 天、New+Hard=1 天、New+Again→Learning 10 分钟；Learning/Relearning+Hard/Good→Review；Review+Again→Relearning 且 `lapses+1`。

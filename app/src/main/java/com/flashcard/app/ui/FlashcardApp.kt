@@ -329,6 +329,8 @@ fun FlashcardApp(kernel: AppKernel) {
                 ShelfScreen(
                     books = books,
                     cardCount = cards.size,
+                    openMode = shelfOpenMode,
+                    onToggleOpenMode = { toggleOpenMode() },
                     onOpenBook = { book ->
                         if (shelfOpenMode == ShelfOpenMode.CARDS) {
                             if (hasCards(book.id)) {
