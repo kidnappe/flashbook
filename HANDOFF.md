@@ -15,7 +15,10 @@
 - **复习主场景（卡片模式，队列驱动）**
   - 30 张试点卡（《思想政治教育方法论》专项），数据在 `assets/cards.json`，首次启动同步进 SQLite `cards` 表。
   - 9 种轮转样式，默认 `02 封面流`（`COVERFLOW`），可在设置页切换并持久化到 `app_meta`。
-  - 卡片点击翻转；自动演示开关（默认关闭）；底部毛玻璃/半透明三按钮：认识=Good / 模糊=Hard / 忘记了=Again。
+  - 顶栏：左侧模式切换按钮（卡片/阅读，替换原 book-open 静态图标）、书名（点击弹出书籍列表快速切换，带封面色块与对勾）、右侧书架/设置按钮；已移除自动演示按钮。
+  - 卡片点击翻转；底部毛玻璃/半透明三按钮：认识=Good / 模糊=Hard / 忘记了=Again。
+  - 设置页：全屏从右推入，常见 App 设置页结构（分组卡片：学习统计 / 复习：轮转样式·每日新卡上限·目标保留率 / 关于），轮转样式为二级子页列表选择。
+  - 按 `book_id` 区分卡组：当前仅《思想政治教育方法论》有卡片，其余书显示“暂无卡片”空状态页；切换书籍会持久化到 `app_meta.ui.current_book_id`。
   - **今日队列**：到期 Learning/Relearning → 到期 Review → 新卡（每日上限 20）；评分后写 `review_logs` + 更新 `card_states` 并推进下一张。
   - 队列耗尽时：若有 10 分钟内到期的学习卡显示“记忆巩固中”倒计时页（可点“立即复习”提前）；否则显示“今日复习完成”页。
   - 设置统计改为数据库查询：今日复习=当天去重卡片数；已掌握=Review 状态且 FSRS 间隔 ≥ 21 天。
@@ -165,8 +168,9 @@ flashcard-android/
 │     │     ├─ FlashcardApp.kt          # 根 Composable、AppScreen 状态机、队列驱动评分、页面路由
 │     │     ├─ Carousel.kt              # 9 种卡片轮转几何/动效 + 手势（含小队列去重）
 │     │     ├─ CardFace.kt              # 卡片正反面
-│     │     ├─ Components.kt            # TopBar、RatingBar、SettingsSheet 等组件
-│     │     ├─ ReviewStatus.kt          # 今日复习完成页、记忆巩固等待页
+│     │     ├─ Components.kt            # TopBar（模式按钮/书名切换）、RatingBar 等组件
+│     │     ├─ SettingsScreen.kt        # 全屏设置页（分组卡片 + 轮转样式子页）
+│     │     ├─ ReviewStatus.kt          # 今日复习完成页、记忆巩固等待页、暂无卡片页
 │     │     ├─ Theme.kt                 # 全局颜色、CarouselMode、springFor、mod
 │     │     ├─ ShelfScreen.kt           # 书架页、3D 书架轮转、网格、搜索、ShelfOpenMode
 │     │     ├─ ReaderScreen.kt          # 阅读器主体（分页/滚动、面板、翻页、搜索、进度）
@@ -198,7 +202,7 @@ Kotlin 源码统计（2026-12-22）：13 个 `.kt` 文件，约 5,572 行；无 
   - `card_states`：FSRS 状态（`state` 0=New/1=Learning/2=Review/3=Relearning、`stability`、`difficulty`、`due`、`last_review`、`reps`、`lapses`、`step`）。
   - `review_logs`：只追加日志（UUID 主键、`rating`、前后状态、`review_at`、`elapsed_ms`、`device_id`）。
   - `reading_progress`：`book_id` 主键 + `anchor/block_index/percent/seconds/updated_at`。
-  - `app_meta`：键值；`ui.carousel_mode`、`ui.shelf_open_mode`、`reader.themeId/dayThemeId/fontSize/lineSpacing/fontFamilyId/pageTurnId`、`device_id`、`prefs_migrated`。
+  - `app_meta`：键值；`ui.carousel_mode`、`ui.shelf_open_mode`、`ui.current_book_id`、`reader.themeId/dayThemeId/fontSize/lineSpacing/fontFamilyId/pageTurnId`、`device_id`、`prefs_migrated`。
 - 旧 SharedPreferences（`flashcard_prefs` / `reader_prefs_v1` / `reading_progress_v1`）只在首次启动迁移时读取，之后不再写入。
 
 ### 3.2 关键实现注意点
@@ -209,7 +213,8 @@ Kotlin 源码统计（2026-12-22）：13 个 `.kt` 文件，约 5,572 行；无 
 - **翻页状态机**：`turnDirection(+1/-1)`、`turnProgress: Animatable<Float>`、`turning/draggingTurn/turnProgressOverride`；手势在 `awaitEachGesture` 内不能直接做 restricted suspension（`snapTo/animateTo`），松手后用 `scope.launch` 执行动画；每个 `BookPageView` 必须自带不透明 `PaperBackground`，否则翻页时两页文字重影。
 - **滚动阅读**：`buildScrollBook` 从 `ParsedBook` 非空行构建，`LazyColumn` 视口通过 `padding(top = statusTop + 62dp, bottom = navBottom + 142dp)` 限制在顶/底栏之间，内容不压到状态栏/工具栏；`snapshotFlow { firstVisibleItemIndex }` 同步 `currentBlockIndex`。
 - **阅读器系统栏**：进入 Reader 时将状态栏/导航栏图标设为浅色，离开恢复深色。
-- **书架模式**：`ShelfOpenMode` 枚举（`READ/CARDS`）存在 `ShelfScreen.kt`，持久化 key 为 `app_meta.ui.shelf_open_mode`；卡片模式仅 `book.id == methodologyBook?.id` 时进入 Review（调用 `startSession()` 重建队列），其他书 Toast。
+- **书架模式**：`ShelfOpenMode` 枚举（`READ/CARDS`）仍在 `ShelfScreen.kt`，但切换按钮已移到复习页顶栏左侧（`TopBar`），书架页头部不再有该按钮；持久化 key 为 `app_meta.ui.shelf_open_mode`。卡片模式下点击有卡片的书进入 Review 并调用 `startSession(bookId)`，无卡片的书 Toast。
+- **书籍切换与多书隔离**：`ReviewRepository` 的 `stats/masteredIds/buildQueue/nextWaitingDue` 均按 `bookId` 过滤（`FlashcardDao.loadStates(bookId)` 等）；`FlashcardApp` 按 `cards.bookId` 过滤当前书卡片，切换书籍时重建队列与统计。
 - **队列驱动复习**：`FlashcardApp` 持有 `queueIds`（有序卡 id）与 `position`；评分后从队列移除当前卡并 `snapTo` 到同下标（末尾则回 0）；队列空时 `buildQueue()` 再查一次，仍空则看 `nextWaitingDue()` 决定等待页或完成页；`includeEarlyLearning=true` 用于“立即复习”。
 - **FSRS 接入点**：`ReviewScheduler.schedule()` 纯函数；New+Good 间隔=2 天、New+Hard=1 天、New+Again→Learning 10 分钟；Learning/Relearning+Hard/Good→Review；Review+Again→Relearning 且 `lapses+1`。
 - **小队列轮转**：`CarouselStage` 对 `k in -4..4` 命中的同一 idx 去重（保留偏移最小者），否则队列只剩 1–2 张时同卡会重复绘制；`FlashcardApp` 在队列为空时不渲染 Carousel/RatingBar。

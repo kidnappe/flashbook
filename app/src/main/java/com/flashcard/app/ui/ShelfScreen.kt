@@ -398,8 +398,6 @@ fun BookshelfCarousel(
 fun ShelfScreen(
     books: List<Book>,
     cardCount: Int,
-    openMode: ShelfOpenMode,
-    onToggleOpenMode: () -> Unit,
     onOpenBook: (Book) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
@@ -446,37 +444,6 @@ fun ShelfScreen(
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.9f))
-                    .border(1.dp, Line, CircleShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onToggleOpenMode
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painter = painterResource(
-                        if (openMode == ShelfOpenMode.CARDS) {
-                            R.drawable.ic_mode_cards
-                        } else {
-                            R.drawable.ic_ip_book_open
-                        }
-                    ),
-                    contentDescription = if (openMode == ShelfOpenMode.CARDS) {
-                        "当前为卡片模式，点击切换为阅读模式"
-                    } else {
-                        "当前为阅读模式，点击切换为卡片模式"
-                    },
-                    tint = if (openMode == ShelfOpenMode.CARDS) Blue else Ink,
-                    modifier = Modifier.size(if (openMode == ShelfOpenMode.CARDS) 24.dp else 20.dp)
-                )
-            }
-            Spacer(Modifier.width(4.dp))
             Box(
                 modifier = Modifier
                     .size(40.dp)

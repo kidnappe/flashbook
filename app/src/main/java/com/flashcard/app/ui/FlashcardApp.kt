@@ -28,7 +28,6 @@ import com.flashcard.app.core.AppKernel
 import com.flashcard.app.core.fsrs.Rating
 import com.flashcard.app.model.Book
 import com.flashcard.app.model.BooksRepository
-import com.flashcard.app.model.Card
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -47,17 +46,26 @@ private sealed interface AppScreen {
 fun FlashcardApp(kernel: AppKernel) {
     val cards = kernel.cards
     if (cards.isEmpty()) return
-    val cardById = remember(cards) { cards.associateBy { it.id } }
     val context = LocalContext.current
     val books = remember { BooksRepository.load(context) }
-    val methodologyBook = books.firstOrNull { it.id == "methodology" }
     val meta = kernel.meta
     val review = kernel.review
+
+    val defaultBookId = remember(books) {
+        books.firstOrNull { it.id == "methodology" }?.id ?: books.firstOrNull()?.id ?: ""
+    }
+    var currentBookId by remember {
+        mutableStateOf(
+            meta.get("ui.current_book_id")?.takeIf { id -> books.any { it.id == id } } ?: defaultBookId
+        )
+    }
+    val currentBook = books.firstOrNull { it.id == currentBookId } ?: books.firstOrNull()
+    val bookCards = remember(cards, currentBookId) { cards.filter { it.bookId == currentBookId } }
+    val cardById = remember(bookCards) { bookCards.associateBy { it.id } }
 
     var screen by remember { mutableStateOf<AppScreen>(AppScreen.Review) }
     var readerReturn by remember { mutableStateOf<AppScreen>(AppScreen.Review) }
     var reviewReturn by remember { mutableStateOf<AppScreen?>(null) }
-    val reviewVisible = screen is AppScreen.Review
 
     var shelfOpenMode by remember {
         mutableStateOf(ShelfOpenMode.fromId(meta.get("ui.shelf_open_mode")))
@@ -70,16 +78,21 @@ fun FlashcardApp(kernel: AppKernel) {
     var flippedIndex by remember { mutableStateOf<Int?>(null) }
 
     val initialNow = remember { System.currentTimeMillis() }
-    val initialQueue = remember { review.buildQueue(initialNow) }
+    val initialQueue = remember { review.buildQueue(currentBookId, initialNow) }
     var queueIds by remember { mutableStateOf(initialQueue) }
     var waitingDue by remember {
-        mutableStateOf(if (initialQueue.isEmpty()) review.nextWaitingDue(initialNow) else null)
+        mutableStateOf(
+            if (initialQueue.isEmpty() && bookCards.isNotEmpty()) {
+                review.nextWaitingDue(currentBookId, initialNow)
+            } else {
+                null
+            }
+        )
     }
     var nowTick by remember { mutableLongStateOf(initialNow) }
-    var stats by remember { mutableStateOf(review.stats(initialNow)) }
-    var masteredIds by remember { mutableStateOf(review.masteredIds()) }
+    var stats by remember { mutableStateOf(review.stats(currentBookId, initialNow)) }
+    var masteredIds by remember { mutableStateOf(review.masteredIds(currentBookId)) }
     var cardShownAt by remember { mutableLongStateOf(initialNow) }
-    var autoOn by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -93,22 +106,44 @@ fun FlashcardApp(kernel: AppKernel) {
         }.toSet()
     }
 
-    fun refreshStats(now: Long) {
-        stats = review.stats(now)
-        masteredIds = review.masteredIds()
+    fun refreshStats(bookId: String, now: Long) {
+        stats = review.stats(bookId, now)
+        masteredIds = review.masteredIds(bookId)
     }
 
-    fun startSession(includeEarlyLearning: Boolean = false) {
+    fun hasCards(bookId: String): Boolean = cards.any { it.bookId == bookId }
+
+    fun startSession(bookId: String = currentBookId, includeEarlyLearning: Boolean = false) {
         val now = System.currentTimeMillis()
-        val queue = review.buildQueue(now, includeEarlyLearning)
+        val queue = review.buildQueue(bookId, now, includeEarlyLearning)
         queueIds = queue
-        waitingDue = if (queue.isEmpty()) review.nextWaitingDue(now) else null
+        waitingDue = if (queue.isEmpty() && hasCards(bookId)) {
+            review.nextWaitingDue(bookId, now)
+        } else {
+            null
+        }
         flippedIndex = null
         dragSlides = 0f
         nowTick = now
         scope.launch { position.snapTo(0f) }
-        refreshStats(now)
-        autoOn = false
+        refreshStats(bookId, now)
+    }
+
+    fun switchBook(book: Book) {
+        if (book.id == currentBookId) return
+        currentBookId = book.id
+        meta.put("ui.current_book_id", book.id)
+        startSession(bookId = book.id)
+    }
+
+    fun toggleOpenMode() {
+        val next = if (shelfOpenMode == ShelfOpenMode.READ) {
+            ShelfOpenMode.CARDS
+        } else {
+            ShelfOpenMode.READ
+        }
+        shelfOpenMode = next
+        meta.put("ui.shelf_open_mode", next.id)
     }
 
     fun snapTo(target: Int) {
@@ -122,6 +157,7 @@ fun FlashcardApp(kernel: AppKernel) {
     }
 
     fun goToCard(targetIndex: Int) {
+        if (n <= 0) return
         flippedIndex = null
         val base = position.value.roundToInt()
         val current = mod(base, n)
@@ -132,7 +168,6 @@ fun FlashcardApp(kernel: AppKernel) {
     }
 
     fun submitRating(rating: Rating) {
-        autoOn = false
         val idx = centerIndex
         val card = queueCards.getOrNull(idx) ?: return
         val now = System.currentTimeMillis()
@@ -142,15 +177,15 @@ fun FlashcardApp(kernel: AppKernel) {
         if (idx in remaining.indices) remaining.removeAt(idx)
         flippedIndex = null
         dragSlides = 0f
-        refreshStats(now)
+        refreshStats(currentBookId, now)
         if (remaining.isEmpty()) {
-            val refreshed = review.buildQueue(now)
+            val refreshed = review.buildQueue(currentBookId, now)
             if (refreshed.isNotEmpty()) {
                 queueIds = refreshed
                 waitingDue = null
             } else {
                 queueIds = emptyList()
-                waitingDue = review.nextWaitingDue(now)
+                waitingDue = review.nextWaitingDue(currentBookId, now)
             }
             scope.launch { position.snapTo(0f) }
         } else {
@@ -181,24 +216,8 @@ fun FlashcardApp(kernel: AppKernel) {
         }
     }
 
-    LaunchedEffect(autoOn, mode, n, reviewVisible) {
-        if (autoOn && reviewVisible && n > 1) {
-            while (true) {
-                delay(3000)
-                val start = position.value + dragSlides
-                val base = start.roundToInt()
-                val spec = springFor(mode)
-                flippedIndex = null
-                dragSlides = 0f
-                position.snapTo(start)
-                position.animateTo((base + 1).toFloat(), spec)
-            }
-        }
-    }
-
     fun openReader(book: Book?, anchor: String?, pageLabel: String?, from: AppScreen) {
         if (book == null) return
-        autoOn = false
         readerReturn = from
         screen = AppScreen.Reader(book.id, anchor, pageLabel)
     }
@@ -222,21 +241,29 @@ fun FlashcardApp(kernel: AppKernel) {
     Box(Modifier.fillMaxSize().background(AppBg)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             TopBar(
-                autoOn = autoOn,
-                onToggleAuto = { autoOn = !autoOn },
+                bookTitle = currentBook?.title ?: "闪卡复习",
+                bookSubtitle = if (bookCards.isEmpty()) "暂无卡片" else (currentBook?.subtitle ?: ""),
+                books = books,
+                currentBookId = currentBookId,
+                openMode = shelfOpenMode,
+                onToggleOpenMode = { toggleOpenMode() },
+                onSelectBook = { switchBook(it) },
                 onOpenShelf = {
-                    autoOn = false
                     reviewReturn = null
                     screen = AppScreen.Shelf
                 },
                 onOpenSettings = {
-                    autoOn = false
                     settingsOpen = true
                 }
             )
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 val due = waitingDue
                 when {
+                    bookCards.isEmpty() -> NoCardsView(
+                        bookTitle = currentBook?.title ?: "",
+                        modifier = Modifier.fillMaxSize()
+                    )
+
                     queueCards.isNotEmpty() -> CarouselStage(
                         cards = queueCards,
                         position = position,
@@ -246,9 +273,7 @@ fun FlashcardApp(kernel: AppKernel) {
                         mastered = masteredIndices,
                         onDragSlides = { dragSlides = it },
                         onSnap = { target -> snapTo(target) },
-                        onInteraction = { if (autoOn) autoOn = false },
                         onTapCard = { idx ->
-                            if (autoOn) autoOn = false
                             val cur = mod((position.value + dragSlides).roundToInt(), n)
                             if (idx == cur) {
                                 flippedIndex = if (flippedIndex == idx) null else idx
@@ -259,7 +284,8 @@ fun FlashcardApp(kernel: AppKernel) {
                         onSourceTap = { idx ->
                             val card = queueCards.getOrNull(idx) ?: return@CarouselStage
                             val anchor = Regex("b\\d{5}").find(card.source)?.value
-                            openReader(methodologyBook, anchor, card.page, AppScreen.Review)
+                            val book = books.firstOrNull { it.id == card.bookId } ?: currentBook
+                            openReader(book, anchor, card.page, AppScreen.Review)
                         },
                         modifier = Modifier.fillMaxSize().padding(bottom = 74.dp)
                     )
@@ -285,7 +311,7 @@ fun FlashcardApp(kernel: AppKernel) {
             )
         }
 
-        SettingsSheet(
+        SettingsScreen(
             visible = settingsOpen,
             stats = StatsUi(stats.mastered, stats.total, stats.todayReviews),
             currentMode = mode,
@@ -294,7 +320,6 @@ fun FlashcardApp(kernel: AppKernel) {
                     mode = newMode
                     meta.put("ui.carousel_mode", newMode.id)
                 }
-                settingsOpen = false
             },
             onClose = { settingsOpen = false }
         )
@@ -304,20 +329,14 @@ fun FlashcardApp(kernel: AppKernel) {
                 ShelfScreen(
                     books = books,
                     cardCount = cards.size,
-                    openMode = shelfOpenMode,
-                    onToggleOpenMode = {
-                        val next = if (shelfOpenMode == ShelfOpenMode.READ) {
-                            ShelfOpenMode.CARDS
-                        } else {
-                            ShelfOpenMode.READ
-                        }
-                        shelfOpenMode = next
-                        meta.put("ui.shelf_open_mode", next.id)
-                    },
                     onOpenBook = { book ->
                         if (shelfOpenMode == ShelfOpenMode.CARDS) {
-                            if (book.id == methodologyBook?.id && cards.isNotEmpty()) {
-                                startSession()
+                            if (hasCards(book.id)) {
+                                if (book.id != currentBookId) {
+                                    currentBookId = book.id
+                                    meta.put("ui.current_book_id", book.id)
+                                }
+                                startSession(bookId = book.id)
                                 reviewReturn = AppScreen.Shelf
                                 screen = AppScreen.Review
                             } else {

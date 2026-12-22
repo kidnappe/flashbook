@@ -96,6 +96,57 @@ fun TodayCompleteView(
 }
 
 @Composable
+fun NoCardsView(
+    bookTitle: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 32.dp)
+            .padding(bottom = 74.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(88.dp)
+                .clip(CircleShape)
+                .background(Color.White)
+                .border(1.dp, Line, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_mode_cards),
+                contentDescription = null,
+                tint = Muted,
+                modifier = Modifier.size(38.dp)
+            )
+        }
+        Spacer(Modifier.height(22.dp))
+        BasicText(
+            text = "《$bookTitle》暂无卡片",
+            style = TextStyle(
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = Ink,
+                textAlign = TextAlign.Center
+            )
+        )
+        Spacer(Modifier.height(9.dp))
+        BasicText(
+            text = "当前仅《思想政治教育方法论》有试点卡片\n可在顶部切换回该书，或到书架切换阅读模式阅读本书",
+            style = TextStyle(
+                fontSize = 12.5.sp,
+                lineHeight = 19.sp,
+                color = Muted,
+                textAlign = TextAlign.Center
+            )
+        )
+    }
+}
+
+@Composable
 fun WaitingView(
     dueAt: Long,
     now: Long,

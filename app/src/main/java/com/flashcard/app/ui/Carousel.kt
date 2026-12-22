@@ -239,7 +239,6 @@ fun CarouselStage(
     mastered: Set<Int>,
     onDragSlides: (Float) -> Unit,
     onSnap: (Int) -> Unit,
-    onInteraction: () -> Unit,
     onTapCard: (Int) -> Unit,
     onSourceTap: (Int) -> Unit,
     modifier: Modifier = Modifier
@@ -247,7 +246,6 @@ fun CarouselStage(
     val densityScale = LocalDensity.current.density
     val latestDrag by rememberUpdatedState(onDragSlides)
     val latestSnap by rememberUpdatedState(onSnap)
-    val latestInteraction by rememberUpdatedState(onInteraction)
     val latestTap by rememberUpdatedState(onTapCard)
     val latestSource by rememberUpdatedState(onSourceTap)
     val latestMode by rememberUpdatedState(mode)
@@ -353,7 +351,6 @@ fun CarouselStage(
                 .pointerInput(mode, count, cardWpx, cardHpx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        latestInteraction()
                         val tracker = VelocityTracker()
                         tracker.addPosition(down.uptimeMillis, down.position)
                         var totalX = 0f

@@ -90,23 +90,41 @@ class FlashcardDao(private val db: AppDatabase) {
         return result
     }
 
-    fun countCards(): Int {
-        db.readableDatabase.rawQuery("SELECT COUNT(*) FROM ${AppDatabase.TABLE_CARDS}", null).use { cursor ->
+    fun countCards(bookId: String? = null): Int {
+        val sql = if (bookId == null) {
+            "SELECT COUNT(*) FROM ${AppDatabase.TABLE_CARDS}"
+        } else {
+            "SELECT COUNT(*) FROM ${AppDatabase.TABLE_CARDS} WHERE book_id = ?"
+        }
+        val args = if (bookId == null) null else arrayOf(bookId)
+        db.readableDatabase.rawQuery(sql, args).use { cursor ->
             return if (cursor.moveToFirst()) cursor.getInt(0) else 0
         }
     }
 
-    /** 按 cards 表的原始顺序返回所有卡片状态 */
-    fun loadStates(): List<CardState> {
+    /** 按 cards 表的原始顺序返回卡片状态；bookId 为空则返回全部 */
+    fun loadStates(bookId: String? = null): List<CardState> {
         val result = ArrayList<CardState>()
-        val sql = """
+        val sql = if (bookId == null) {
+            """
             SELECT s.card_id, s.state, s.stability, s.difficulty, s.due,
                    s.last_review, s.reps, s.lapses, s.step
             FROM ${AppDatabase.TABLE_CARD_STATES} s
             JOIN ${AppDatabase.TABLE_CARDS} c ON c.id = s.card_id
             ORDER BY c.rowid ASC
-        """.trimIndent()
-        db.readableDatabase.rawQuery(sql, null).use { cursor ->
+            """.trimIndent()
+        } else {
+            """
+            SELECT s.card_id, s.state, s.stability, s.difficulty, s.due,
+                   s.last_review, s.reps, s.lapses, s.step
+            FROM ${AppDatabase.TABLE_CARD_STATES} s
+            JOIN ${AppDatabase.TABLE_CARDS} c ON c.id = s.card_id
+            WHERE c.book_id = ?
+            ORDER BY c.rowid ASC
+            """.trimIndent()
+        }
+        val args = if (bookId == null) null else arrayOf(bookId)
+        db.readableDatabase.rawQuery(sql, args).use { cursor ->
             while (cursor.moveToNext()) {
                 result += CardState(
                     cardId = cursor.getString(0),
@@ -193,23 +211,47 @@ class FlashcardDao(private val db: AppDatabase) {
         )
     }
 
-    /** 今天复习过的卡片数（同一张卡多次评分只计一次） */
-    fun countReviewsBetween(start: Long, end: Long): Int {
-        db.readableDatabase.rawQuery(
-            "SELECT COUNT(DISTINCT card_id) FROM ${AppDatabase.TABLE_REVIEW_LOGS} WHERE review_at >= ? AND review_at < ?",
+    /** 今天复习过的卡片数（同一张卡多次评分只计一次），可按书籍过滤 */
+    fun countReviewsBetween(start: Long, end: Long, bookId: String? = null): Int {
+        val sql = if (bookId == null) {
+            "SELECT COUNT(DISTINCT card_id) FROM ${AppDatabase.TABLE_REVIEW_LOGS} WHERE review_at >= ? AND review_at < ?"
+        } else {
+            """
+            SELECT COUNT(DISTINCT l.card_id) FROM ${AppDatabase.TABLE_REVIEW_LOGS} l
+            JOIN ${AppDatabase.TABLE_CARDS} c ON c.id = l.card_id
+            WHERE l.review_at >= ? AND l.review_at < ? AND c.book_id = ?
+            """.trimIndent()
+        }
+        val args = if (bookId == null) {
             arrayOf(start.toString(), end.toString())
-        ).use { cursor ->
+        } else {
+            arrayOf(start.toString(), end.toString(), bookId)
+        }
+        db.readableDatabase.rawQuery(sql, args).use { cursor ->
             return if (cursor.moveToFirst()) cursor.getInt(0) else 0
         }
     }
 
-    /** 统计今天首次学习的新卡数量（state_before = 0） */
-    fun countNewIntroducedBetween(start: Long, end: Long): Int {
-        val sql = """
+    /** 统计今天首次学习的新卡数量（state_before = 0），可按书籍过滤 */
+    fun countNewIntroducedBetween(start: Long, end: Long, bookId: String? = null): Int {
+        val sql = if (bookId == null) {
+            """
             SELECT COUNT(DISTINCT card_id) FROM ${AppDatabase.TABLE_REVIEW_LOGS}
             WHERE state_before = 0 AND review_at >= ? AND review_at < ?
-        """.trimIndent()
-        db.readableDatabase.rawQuery(sql, arrayOf(start.toString(), end.toString())).use { cursor ->
+            """.trimIndent()
+        } else {
+            """
+            SELECT COUNT(DISTINCT l.card_id) FROM ${AppDatabase.TABLE_REVIEW_LOGS} l
+            JOIN ${AppDatabase.TABLE_CARDS} c ON c.id = l.card_id
+            WHERE l.state_before = 0 AND l.review_at >= ? AND l.review_at < ? AND c.book_id = ?
+            """.trimIndent()
+        }
+        val args = if (bookId == null) {
+            arrayOf(start.toString(), end.toString())
+        } else {
+            arrayOf(start.toString(), end.toString(), bookId)
+        }
+        db.readableDatabase.rawQuery(sql, args).use { cursor ->
             return if (cursor.moveToFirst()) cursor.getInt(0) else 0
         }
     }

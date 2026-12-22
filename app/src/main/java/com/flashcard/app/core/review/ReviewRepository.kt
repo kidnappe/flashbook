@@ -49,8 +49,8 @@ class ReviewRepository(
     val dailyNewLimit: Int = 20
     val masteredMinIntervalDays: Int = 21
 
-    fun stats(now: Long = clock()): ReviewStats {
-        val states = dao.loadStates()
+    fun stats(bookId: String, now: Long = clock()): ReviewStats {
+        val states = dao.loadStates(bookId)
         val mastered = states.count {
             it.state == ReviewState.REVIEW &&
                 engine.nextIntervalDays(it.stability) >= masteredMinIntervalDays
@@ -58,14 +58,14 @@ class ReviewRepository(
         val (start, end) = dayBounds(now)
         return ReviewStats(
             mastered = mastered,
-            total = dao.countCards(),
-            todayReviews = dao.countReviewsBetween(start, end)
+            total = dao.countCards(bookId),
+            todayReviews = dao.countReviewsBetween(start, end, bookId)
         )
     }
 
-    fun masteredIds(): Set<String> {
+    fun masteredIds(bookId: String): Set<String> {
         val ids = HashSet<String>()
-        for (state in dao.loadStates()) {
+        for (state in dao.loadStates(bookId)) {
             if (state.state == ReviewState.REVIEW &&
                 engine.nextIntervalDays(state.stability) >= masteredMinIntervalDays
             ) {
@@ -75,10 +75,14 @@ class ReviewRepository(
         return ids
     }
 
-    fun buildQueue(now: Long = clock(), includeEarlyLearning: Boolean = false): List<String> {
-        val states = dao.loadStates()
+    fun buildQueue(
+        bookId: String,
+        now: Long = clock(),
+        includeEarlyLearning: Boolean = false
+    ): List<String> {
+        val states = dao.loadStates(bookId)
         val (start, end) = dayBounds(now)
-        val introduced = dao.countNewIntroducedBetween(start, end)
+        val introduced = dao.countNewIntroducedBetween(start, end, bookId)
         return ReviewQueuePlanner.plan(
             states = states,
             now = now,
@@ -89,8 +93,8 @@ class ReviewRepository(
     }
 
     /** 学习/重学中尚未到期的最早时间，用于等待页倒计时 */
-    fun nextWaitingDue(now: Long = clock()): Long? {
-        return dao.loadStates()
+    fun nextWaitingDue(bookId: String, now: Long = clock()): Long? {
+        return dao.loadStates(bookId)
             .filter {
                 (it.state == ReviewState.LEARNING || it.state == ReviewState.RELEARNING) &&
                     it.due > now
