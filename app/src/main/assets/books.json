@@ -1,0 +1,56 @@
+{
+  "books": [
+    {
+      "id": "methodology",
+      "title": "思想政治教育方法论",
+      "subtitle": "郑永廷 主编 · 第3版",
+      "author": "郑永廷",
+      "asset": "books/methodology.md",
+      "pages": 423,
+      "pageOffset": 11,
+      "coverStart": "#C23B3B",
+      "coverEnd": "#8E2029",
+      "coverText": "#FFE9C4",
+      "format": "MD"
+    },
+    {
+      "id": "marx_philosophy",
+      "title": "马克思主义哲学",
+      "subtitle": "第二版",
+      "author": "马克思主义哲学编写组",
+      "asset": "books/marx_philosophy.md",
+      "pages": 343,
+      "pageOffset": 0,
+      "coverStart": "#B5523F",
+      "coverEnd": "#7C2D22",
+      "coverText": "#FFE8D6",
+      "format": "MD"
+    },
+    {
+      "id": "political_economy",
+      "title": "马克思主义政治经济学概论",
+      "subtitle": "第二版",
+      "author": "马克思主义政治经济学概论编写组",
+      "asset": "books/political_economy.md",
+      "pages": 467,
+      "pageOffset": 0,
+      "coverStart": "#A98662",
+      "coverEnd": "#6B4E36",
+      "coverText": "#FFF0D8",
+      "format": "MD"
+    },
+    {
+      "id": "socialism",
+      "title": "中国特色社会主义概论",
+      "subtitle": "概论",
+      "author": "中国特色社会主义概论编写组",
+      "asset": "books/socialism.md",
+      "pages": 329,
+      "pageOffset": 0,
+      "coverStart": "#4B90B8",
+      "coverEnd": "#1F4E70",
+      "coverText": "#E9F6FF",
+      "format": "MD"
+    }
+  ]
+}

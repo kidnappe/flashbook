@@ -1,0 +1,18 @@
+# Gradle / Kotlin
+.gradle/
+.kotlin/
+build/
+app/build/
+
+# Android Studio / local env
+.idea/
+*.iml
+local.properties
+captures/
+
+# Generated screenshots
+screenshots/
+
+# OS
+.DS_Store
+Thumbs.db
