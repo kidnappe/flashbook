@@ -983,9 +983,10 @@ fun ReaderScreen(
                             BasicText(
                                 text = book.title,
                                 style = TextStyle(
-                                    fontSize = 13.5.sp,
+                                    fontFamily = AppFont,
+                                    fontSize = 14.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color.White.copy(alpha = 0.95f)
+                                    color = Color.White.copy(alpha = 0.96f)
                                 ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -994,8 +995,9 @@ fun ReaderScreen(
                             BasicText(
                                 text = chapterSubtitle,
                                 style = TextStyle(
-                                    fontSize = 10.5.sp,
-                                    color = Color.White.copy(alpha = 0.62f)
+                                    fontFamily = AppFont,
+                                    fontSize = 11.5.sp,
+                                    color = Color.White.copy(alpha = 0.66f)
                                 ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1755,8 +1757,10 @@ private fun RowScope.ReaderToolItem(
         BasicText(
             text = label,
             style = TextStyle(
-                fontSize = 9.5.sp,
-                color = Color.White.copy(alpha = if (active) 1f else 0.70f)
+                fontFamily = AppFont,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White.copy(alpha = if (active) 1f else 0.72f)
             )
         )
     }
@@ -1793,8 +1797,10 @@ private fun RowScope.ReaderToolTextItem(
         BasicText(
             text = label,
             style = TextStyle(
-                fontSize = 9.5.sp,
-                color = Color.White.copy(alpha = if (active) 1f else 0.70f)
+                fontFamily = AppFont,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White.copy(alpha = if (active) 1f else 0.72f)
             )
         )
     }
@@ -1864,7 +1870,7 @@ private fun TocDrawer(
             )
             BasicText(
                 text = "${entries.size} 章",
-                style = TextStyle(fontSize = 11.5.sp, color = muted)
+                style = TextStyle(fontFamily = AppFont, fontSize = 12.sp, color = muted)
             )
         }
         Box(
@@ -1877,7 +1883,7 @@ private fun TocDrawer(
             BasicText(
                 text = "本书没有识别到目录标题",
                 modifier = Modifier.padding(18.dp),
-                style = TextStyle(fontSize = 13.sp, color = muted)
+                style = TextStyle(fontFamily = AppFont, fontSize = 14.sp, color = muted)
             )
         } else {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
@@ -1936,7 +1942,8 @@ private fun TocDrawer(
                             BasicText(
                                 text = page.toString(),
                                 style = TextStyle(
-                                    fontSize = 11.sp,
+                                    fontFamily = AppFont,
+                                    fontSize = 12.sp,
                                     color = if (active) accent else muted
                                 )
                             )

@@ -175,7 +175,8 @@ private fun CardFace(
                         BasicText(
                             text = if (back) "解析" else card.kind,
                             style = TextStyle(
-                                fontSize = 11.sp,
+                                fontFamily = AppFont,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = BlueDeep
                             )
@@ -184,7 +185,11 @@ private fun CardFace(
                     BasicText(
                         text = card.chapter,
                         modifier = Modifier.weight(1f),
-                        style = TextStyle(fontSize = 11.sp, color = Muted),
+                        style = TextStyle(
+                            fontFamily = AppFont,
+                            fontSize = 12.sp,
+                            color = Muted
+                        ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -201,7 +206,12 @@ private fun CardFace(
                     )
                     BasicText(
                         text = if (mastered) "已掌握" else "待复习",
-                        style = TextStyle(fontSize = 10.5.sp, color = statusColor),
+                        style = TextStyle(
+                            fontFamily = AppFont,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = statusColor
+                        ),
                         maxLines = 1
                     )
                 }
@@ -211,11 +221,12 @@ private fun CardFace(
             BasicText(
                 text = card.title,
                 style = TextStyle(
-                    fontSize = if (compact) 21.sp else 25.sp,
-                    lineHeight = if (compact) 28.sp else 33.5.sp,
+                    fontFamily = AppFont,
+                    fontSize = if (compact) 20.5.sp else 24.5.sp,
+                    lineHeight = if (compact) 28.sp else 34.sp,
                     fontWeight = FontWeight.Bold,
                     color = Ink,
-                    letterSpacing = 0.1.sp
+                    letterSpacing = 0.2.sp
                 )
             )
             Spacer(Modifier.height(if (compact) 11.dp else 14.dp))
@@ -237,7 +248,8 @@ private fun CardFace(
                     BasicText(
                         text = "答题思路",
                         style = TextStyle(
-                            fontSize = 11.sp,
+                            fontFamily = AppFont,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = 1.1.sp,
                             color = BlueDeep
@@ -269,9 +281,10 @@ private fun CardFace(
                     text = if (back) card.source else "出处 · ${card.page}",
                     modifier = Modifier.weight(1f),
                     style = TextStyle(
-                        fontSize = 10.5.sp,
+                        fontFamily = AppFont,
+                        fontSize = 11.5.sp,
                         letterSpacing = 0.2.sp,
-                        color = if (back) Color(0xFF9AA4B5) else Color(0xFF6D7A90)
+                        color = if (back) Muted else Ink2
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -293,14 +306,15 @@ private fun AutoFitContent(
     compact: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val base = if (compact) 13.5f else 15f
+    val base = if (compact) 14f else 15.5f
     var fontSize by remember(text) { mutableFloatStateOf(base) }
     BasicText(
         text = text,
         modifier = modifier.clipToBounds(),
         style = TextStyle(
+            fontFamily = AppFont,
             fontSize = fontSize.sp,
-            lineHeight = (fontSize * 1.78f).sp,
+            lineHeight = (fontSize * 1.72f).sp,
             letterSpacing = 0.1.sp,
             color = ContentInk,
             textAlign = TextAlign.Justify,

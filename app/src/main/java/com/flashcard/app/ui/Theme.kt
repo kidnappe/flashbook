@@ -3,21 +3,107 @@ package com.flashcard.app.ui
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 
 val Blue = Color(0xFF2F6BFF)
 val BlueDeep = Color(0xFF2158E6)
 val BlueSoft = Color(0xFFEAF1FF)
-val Ink = Color(0xFF0E1729)
-val Ink2 = Color(0xFF475467)
-val Muted = Color(0xFF8A95A8)
-val Line = Color(0xFFE6EAF1)
+val Ink = Color(0xFF111827)
+val Ink2 = Color(0xFF4B5563)
+val Muted = Color(0xFF7B8697)
+val Line = Color(0xFFE5E9F0)
 val LineSoft = Color(0xFFEEF1F6)
 val AppBg = Color(0xFFF6F7FA)
 val Green = Color(0xFF2F9B75)
 val Teal = Color(0xFF12A594)
 val Amber = Color(0xFFF1BF35)
 val Red = Color(0xFFEF4D5F)
-val ContentInk = Color(0xFF3C4A60)
+val ContentInk = Color(0xFF374151)
+
+/** 全局界面字体：系统无衬线字体，中文回退到系统黑体 */
+val AppFont: FontFamily = FontFamily.SansSerif
+
+private val BaseText = TextStyle(fontFamily = AppFont)
+
+/** 关键数字（统计百分比等） */
+val TextDisplay = BaseText.copy(
+    fontSize = 40.sp,
+    lineHeight = 40.sp,
+    fontWeight = FontWeight.Bold,
+    letterSpacing = (-0.8).sp,
+    color = Ink,
+    fontFeatureSettings = "tnum"
+)
+
+/** 页面标题：顶栏书名、设置页标题、状态页标题 */
+val TextPageTitle = BaseText.copy(
+    fontSize = 21.sp,
+    lineHeight = 27.sp,
+    fontWeight = FontWeight.Bold,
+    letterSpacing = 0.1.sp,
+    color = Ink
+)
+
+/** 分组/小节标题 */
+val TextHeading = BaseText.copy(
+    fontSize = 17.sp,
+    lineHeight = 23.sp,
+    fontWeight = FontWeight.SemiBold,
+    letterSpacing = 0.1.sp,
+    color = Ink
+)
+
+/** 列表主文案、卡片小标题 */
+val TextTitle = BaseText.copy(
+    fontSize = 15.sp,
+    lineHeight = 21.sp,
+    fontWeight = FontWeight.SemiBold,
+    color = Ink
+)
+
+/** 正文 */
+val TextBody = BaseText.copy(
+    fontSize = 14.5.sp,
+    lineHeight = 22.sp,
+    fontWeight = FontWeight.Normal,
+    color = Ink2
+)
+
+/** 次级正文、列表数值 */
+val TextBodySmall = BaseText.copy(
+    fontSize = 13.sp,
+    lineHeight = 19.sp,
+    fontWeight = FontWeight.Normal,
+    color = Ink2
+)
+
+/** 辅助说明 */
+val TextCaption = BaseText.copy(
+    fontSize = 12.sp,
+    lineHeight = 17.sp,
+    fontWeight = FontWeight.Normal,
+    color = Muted
+)
+
+/** 分组标签、角标文字 */
+val TextOverline = BaseText.copy(
+    fontSize = 11.5.sp,
+    lineHeight = 15.sp,
+    fontWeight = FontWeight.SemiBold,
+    letterSpacing = 0.4.sp,
+    color = Muted
+)
+
+/** 按钮文字 */
+val TextButton = BaseText.copy(
+    fontSize = 15.sp,
+    lineHeight = 20.sp,
+    fontWeight = FontWeight.SemiBold,
+    color = Ink
+)
 
 enum class CarouselMode(
     val id: String,

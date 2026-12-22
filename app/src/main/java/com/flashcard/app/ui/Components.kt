@@ -94,13 +94,7 @@ fun TopBar(
                         BasicText(
                             text = bookTitle,
                             modifier = Modifier.weight(1f, fill = false),
-                            style = TextStyle(
-                                fontSize = 21.sp,
-                                lineHeight = 25.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.2.sp,
-                                color = Ink
-                            ),
+                            style = TextPageTitle,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -126,7 +120,7 @@ fun TopBar(
                                 },
                                 text = {
                                     Row(
-                                        modifier = Modifier.width(236.dp),
+                                        modifier = Modifier.width(252.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Box(
@@ -147,7 +141,9 @@ fun TopBar(
                                             BasicText(
                                                 text = book.title,
                                                 style = TextStyle(
-                                                    fontSize = 14.sp,
+                                                    fontFamily = AppFont,
+                                                    fontSize = 14.5.sp,
+                                                    lineHeight = 19.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = Ink
                                                 ),
@@ -157,7 +153,7 @@ fun TopBar(
                                             Spacer(Modifier.height(2.dp))
                                             BasicText(
                                                 text = book.subtitle,
-                                                style = TextStyle(fontSize = 11.sp, color = Muted),
+                                                style = TextCaption,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -181,7 +177,7 @@ fun TopBar(
                 Spacer(Modifier.height(3.dp))
                 BasicText(
                     text = bookSubtitle,
-                    style = TextStyle(fontSize = 11.5.sp, color = Muted),
+                    style = TextCaption,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -291,25 +287,20 @@ fun StudyProgressContent(
         Column(Modifier.weight(1f)) {
             BasicText(
                 text = "本轮掌握度",
-                style = TextStyle(fontSize = 11.sp, color = Muted)
+                style = TextOverline
             )
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.Bottom) {
                 BasicText(
                     text = stats.percent.toString(),
-                    style = TextStyle(
-                        fontSize = 40.sp,
-                        lineHeight = 40.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.8).sp,
-                        color = Ink
-                    )
+                    style = TextDisplay
                 )
                 Spacer(Modifier.width(2.dp))
                 BasicText(
                     text = "%",
                     modifier = Modifier.padding(bottom = 4.dp),
                     style = TextStyle(
+                        fontFamily = AppFont,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Ink2
@@ -349,28 +340,40 @@ fun StudyProgressContent(
                 BasicText(
                     text = stats.masteredCount.toString(),
                     style = TextStyle(
-                        fontSize = 15.sp,
+                        fontFamily = AppFont,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Ink
+                        color = Ink,
+                        fontFeatureSettings = "tnum"
                     )
                 )
                 BasicText(
                     text = " / ${stats.total} 张",
-                    style = TextStyle(fontSize = 11.sp, color = Muted)
+                    style = TextStyle(
+                        fontFamily = AppFont,
+                        fontSize = 11.5.sp,
+                        color = Muted
+                    )
                 )
             }
             StudyStatItem(label = "今日复习") {
                 BasicText(
                     text = stats.todayReviews.toString(),
                     style = TextStyle(
-                        fontSize = 15.sp,
+                        fontFamily = AppFont,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Ink
+                        color = Ink,
+                        fontFeatureSettings = "tnum"
                     )
                 )
                 BasicText(
                     text = " 张",
-                    style = TextStyle(fontSize = 11.sp, color = Muted)
+                    style = TextStyle(
+                        fontFamily = AppFont,
+                        fontSize = 11.5.sp,
+                        color = Muted
+                    )
                 )
             }
         }
@@ -382,7 +385,7 @@ private fun StudyStatItem(label: String, value: @Composable () -> Unit) {
     Column {
         BasicText(
             text = label,
-            style = TextStyle(fontSize = 11.sp, color = Muted),
+            style = TextOverline,
             maxLines = 1
         )
         Spacer(Modifier.height(3.dp))
@@ -424,10 +427,11 @@ private fun RateButton(
         BasicText(
             text = label,
             style = TextStyle(
-                fontSize = 16.5.sp,
+                fontFamily = AppFont,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
-                letterSpacing = 1.sp,
-                color = Color(0xFF182033)
+                letterSpacing = 0.6.sp,
+                color = Ink
             )
         )
         Spacer(Modifier.height(7.dp))

@@ -24,7 +24,7 @@
   - 设置统计改为数据库查询：今日复习=当天去重卡片数；已掌握=Review 状态且 FSRS 间隔 ≥ 21 天。
   - 卡片底部出处（如 `p.170—171`）点击可打开对应 Markdown 书籍并跳到对应锚点，锚点内容金色高亮闪烁。
 - **书架页**
-  - **顶部学习进度区块**：替换原用户名/阅读记录卡片，复用设置页的“学习进度”（本轮掌握度 + 进度条 + 已掌握/今日复习），区块右侧为设置入口（齿轮按钮），点击打开全屏设置页。
+  - **顶部学习进度区块**：替换原用户名/阅读记录卡片，复用设置页的“学习进度”（本轮掌握度 + 进度条 + 已掌握/今日复习），区块右侧为设置入口（仅齿轮图标按钮，无文字），点击打开全屏设置页。
   - 顶部个人统计卡：已购、在读、笔记、阅读时长；统计来自阅读进度存储。
   - 上半部分 3D 书架轮转（参考 Wenku8_Flutter `awake_wave` 动效），下半部分书籍网格。
   - 支持搜索、刷新、阅读进度百分比展示。
@@ -221,6 +221,7 @@ Kotlin 源码统计（2026-12-22）：13 个 `.kt` 文件，约 5,572 行；无 
 - **FSRS 接入点**：`ReviewScheduler.schedule()` 纯函数；New+Good 间隔=2 天、New+Hard=1 天、New+Again→Learning 10 分钟；Learning/Relearning+Hard/Good→Review；Review+Again→Relearning 且 `lapses+1`。
 - **小队列轮转**：`CarouselStage` 对 `k in -4..4` 命中的同一 idx 去重（保留偏移最小者），否则队列只剩 1–2 张时同卡会重复绘制；`FlashcardApp` 在队列为空时不渲染 Carousel/RatingBar。
 - **测试**：`gradle --no-daemon :app:testDebugUnitTest`（首次联网拉取 JUnit 4.13.2，之后可离线）；主流程构建仍可 `--offline`。
+- **字体与排版规范**：`Theme.kt` 定义统一字体族 `AppFont`（系统无衬线）与文本层级 token：`TextDisplay`(40sp 关键数字)、`TextPageTitle`(21sp 标题)、`TextHeading`(17sp)、`TextTitle`(15sp)、`TextBody`(14.5sp)、`TextBodySmall`(13sp)、`TextCaption`(12sp 辅助)、`TextOverline`(11.5sp 分组标签)、`TextButton`(15sp)；文字色阶 `Ink #111827 / Ink2 #4B5563 / Muted #7B8697 / ContentInk #374151`。新增界面文字优先复用这些 token，避免再写零散的 10.5/13.5/14.5sp。
 
 ---
 

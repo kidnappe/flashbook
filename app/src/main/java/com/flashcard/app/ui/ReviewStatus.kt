@@ -76,21 +76,17 @@ fun TodayCompleteView(
         Spacer(Modifier.height(22.dp))
         BasicText(
             text = "今日复习完成",
-            style = TextStyle(
-                fontSize = 23.sp,
-                fontWeight = FontWeight.Bold,
-                color = Ink
-            )
+            style = TextPageTitle.copy(textAlign = TextAlign.Center)
         )
-        Spacer(Modifier.height(9.dp))
+        Spacer(Modifier.height(10.dp))
         BasicText(
             text = "今日已复习 ${stats.todayReviews} 张 · 已掌握 ${stats.mastered} / ${stats.total} 张",
-            style = TextStyle(fontSize = 13.sp, color = Muted, textAlign = TextAlign.Center)
+            style = TextBody.copy(textAlign = TextAlign.Center)
         )
         Spacer(Modifier.height(6.dp))
         BasicText(
             text = "按记忆曲线安排，到期后会重新出现在队列中",
-            style = TextStyle(fontSize = 12.sp, color = Muted, textAlign = TextAlign.Center)
+            style = TextCaption.copy(textAlign = TextAlign.Center)
         )
     }
 }
@@ -126,22 +122,12 @@ fun NoCardsView(
         Spacer(Modifier.height(22.dp))
         BasicText(
             text = "《$bookTitle》暂无卡片",
-            style = TextStyle(
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = Ink,
-                textAlign = TextAlign.Center
-            )
+            style = TextPageTitle.copy(textAlign = TextAlign.Center)
         )
-        Spacer(Modifier.height(9.dp))
+        Spacer(Modifier.height(10.dp))
         BasicText(
             text = "当前仅《思想政治教育方法论》有试点卡片\n可在顶部切换回该书，或到书架切换阅读模式阅读本书",
-            style = TextStyle(
-                fontSize = 12.5.sp,
-                lineHeight = 19.sp,
-                color = Muted,
-                textAlign = TextAlign.Center
-            )
+            style = TextBody.copy(textAlign = TextAlign.Center, lineHeight = 22.sp)
         )
     }
 }
@@ -182,38 +168,30 @@ fun WaitingView(
         Spacer(Modifier.height(22.dp))
         BasicText(
             text = "记忆巩固中",
-            style = TextStyle(
-                fontSize = 23.sp,
-                fontWeight = FontWeight.Bold,
-                color = Ink
-            )
+            style = TextPageTitle.copy(textAlign = TextAlign.Center)
         )
-        Spacer(Modifier.height(9.dp))
+        Spacer(Modifier.height(10.dp))
         BasicText(
             text = "下一张卡片将在 $mm:$ss 后到期",
-            style = TextStyle(fontSize = 13.sp, color = Muted, textAlign = TextAlign.Center)
+            style = TextBody.copy(textAlign = TextAlign.Center)
         )
         Spacer(Modifier.height(26.dp))
         val interaction = remember { MutableInteractionSource() }
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(Blue)
                 .clickable(
                     interactionSource = interaction,
                     indication = null,
                     onClick = onStartNow
                 )
-                .padding(horizontal = 28.dp, vertical = 12.dp),
+                .padding(horizontal = 30.dp, vertical = 13.dp),
             contentAlignment = Alignment.Center
         ) {
             BasicText(
                 text = "立即复习",
-                style = TextStyle(
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White
-                )
+                style = TextButton.copy(color = Color.White)
             )
         }
     }

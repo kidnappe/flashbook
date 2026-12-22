@@ -127,7 +127,7 @@ fun SettingsScreen(
                     BasicText(
                         text = "闪卡复习 · 本地离线学习",
                         modifier = Modifier.align(Alignment.CenterHorizontally),
-                        style = TextStyle(fontSize = 11.sp, color = Muted)
+                        style = TextCaption
                     )
                 }
             }
@@ -204,11 +204,7 @@ private fun SettingsHeader(title: String, onBack: () -> Unit) {
         Spacer(Modifier.width(2.dp))
         BasicText(
             text = title,
-            style = TextStyle(
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = Ink
-            )
+            style = TextPageTitle
         )
     }
 }
@@ -218,12 +214,7 @@ private fun SectionLabel(title: String) {
     BasicText(
         text = title,
         modifier = Modifier.padding(start = 8.dp, top = 20.dp, bottom = 8.dp),
-        style = TextStyle(
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.3.sp,
-            color = Muted
-        )
+        style = TextOverline
     )
 }
 
@@ -278,11 +269,20 @@ private fun SettingsRow(
         BasicText(
             text = title,
             modifier = Modifier.weight(1f),
-            style = TextStyle(fontSize = 14.5.sp, color = Ink)
+            style = TextStyle(
+                fontFamily = AppFont,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = Ink
+            )
         )
         BasicText(
             text = value,
-            style = TextStyle(fontSize = 13.sp, color = Muted),
+            style = TextStyle(
+                fontFamily = AppFont,
+                fontSize = 13.5.sp,
+                color = Muted
+            ),
             maxLines = 1
         )
         if (onClick != null) {
@@ -319,7 +319,8 @@ private fun ModeRow(
             text = mode.no,
             modifier = Modifier.width(28.dp),
             style = TextStyle(
-                fontSize = 11.sp,
+                fontFamily = AppFont,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (selected) BlueDeep else Muted
             )
@@ -328,7 +329,9 @@ private fun ModeRow(
             BasicText(
                 text = "${mode.short} · ${mode.title}",
                 style = TextStyle(
-                    fontSize = 14.5.sp,
+                    fontFamily = AppFont,
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     color = Ink
                 )
@@ -336,7 +339,7 @@ private fun ModeRow(
             Spacer(Modifier.height(2.dp))
             BasicText(
                 text = mode.desc,
-                style = TextStyle(fontSize = 11.5.sp, color = Muted)
+                style = TextCaption
             )
         }
         if (selected) {

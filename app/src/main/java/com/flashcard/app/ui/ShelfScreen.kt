@@ -150,18 +150,20 @@ fun BookCover(
             BasicText(
                 text = "教材",
                 style = TextStyle(
-                    fontSize = if (compact) 7.5.sp else 8.5.sp,
+                    fontFamily = AppFont,
+                    fontSize = if (compact) 8.sp else 9.sp,
                     letterSpacing = 1.2.sp,
                     fontWeight = FontWeight.Medium,
-                    color = ink.copy(alpha = 0.72f)
+                    color = ink.copy(alpha = 0.78f)
                 )
             )
             Spacer(Modifier.height(if (compact) 6.dp else 9.dp))
             BasicText(
                 text = book.title,
                 style = TextStyle(
-                    fontSize = if (compact) 11.5.sp else 13.5.sp,
-                    lineHeight = if (compact) 16.sp else 19.sp,
+                    fontFamily = AppFont,
+                    fontSize = if (compact) 12.sp else 14.sp,
+                    lineHeight = if (compact) 16.5.sp else 19.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = ink
                 ),
@@ -180,7 +182,8 @@ fun BookCover(
                 BasicText(
                     text = book.format,
                     style = TextStyle(
-                        fontSize = if (compact) 8.sp else 9.sp,
+                        fontFamily = AppFont,
+                        fontSize = if (compact) 8.5.sp else 9.5.sp,
                         letterSpacing = 1.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = ink.copy(alpha = 0.9f)
@@ -557,7 +560,7 @@ fun ShelfScreen(
                             selected = 0
                         },
                         singleLine = true,
-                        textStyle = TextStyle(fontSize = 14.sp, color = Ink),
+                        textStyle = TextStyle(fontFamily = AppFont, fontSize = 14.5.sp, color = Ink),
                         cursorBrush = SolidColor(Blue),
                         modifier = Modifier.weight(1f),
                         decorationBox = { inner ->
@@ -565,7 +568,7 @@ fun ShelfScreen(
                                 if (query.isEmpty()) {
                                     BasicText(
                                         text = "搜索书名 / 作者",
-                                        style = TextStyle(fontSize = 14.sp, color = Muted)
+                                        style = TextStyle(fontFamily = AppFont, fontSize = 14.5.sp, color = Muted)
                                     )
                                 }
                                 inner()
@@ -590,7 +593,7 @@ fun ShelfScreen(
             ) {
                 BasicText(
                     text = "没有找到匹配的书籍",
-                    style = TextStyle(fontSize = 13.sp, color = Muted)
+                    style = TextBody
                 )
             }
         } else {
@@ -685,22 +688,22 @@ private fun StudyProgressCard(
             stats = stats,
             modifier = Modifier.weight(1f)
         )
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(10.dp))
         val interaction = remember { MutableInteractionSource() }
-        Column(
+        Box(
             modifier = Modifier
+                .size(48.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .clickable(
                     interactionSource = interaction,
                     indication = null,
                     onClick = onOpenSettings
-                )
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                ),
+            contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(42.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFFF2F6FF)),
                 contentAlignment = Alignment.Center
@@ -712,11 +715,6 @@ private fun StudyProgressCard(
                     modifier = Modifier.size(20.dp)
                 )
             }
-            Spacer(Modifier.height(5.dp))
-            BasicText(
-                text = "设置",
-                style = TextStyle(fontSize = 11.sp, color = Muted)
-            )
         }
     }
 }
@@ -744,8 +742,9 @@ private fun BookGridItem(
         BasicText(
             text = book.title,
             style = TextStyle(
-                fontSize = 12.5.sp,
-                lineHeight = 17.sp,
+                fontFamily = AppFont,
+                fontSize = 13.5.sp,
+                lineHeight = 18.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Ink
             ),
@@ -755,7 +754,11 @@ private fun BookGridItem(
         Spacer(Modifier.height(3.dp))
         BasicText(
             text = "已读 $percent%",
-            style = TextStyle(fontSize = 10.5.sp, color = Muted)
+            style = TextStyle(
+                fontFamily = AppFont,
+                fontSize = 11.5.sp,
+                color = Muted
+            )
         )
     }
 }
