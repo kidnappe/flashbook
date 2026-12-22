@@ -3,7 +3,6 @@ package com.flashcard.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -98,7 +97,10 @@ fun SettingsScreen(
                 ) {
                     SectionLabel("学习")
                     GroupCard {
-                        StatsContent(stats)
+                        StudyProgressContent(
+                            stats = stats,
+                            modifier = Modifier.padding(horizontal = 17.dp, vertical = 16.dp)
+                        )
                     }
 
                     SectionLabel("复习")
@@ -348,114 +350,4 @@ private fun ModeRow(
     }
 }
 
-@Composable
-private fun StatsContent(stats: StatsUi) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 17.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.Bottom
-    ) {
-        Column(Modifier.weight(1f)) {
-            BasicText(
-                text = "本轮掌握度",
-                style = TextStyle(fontSize = 11.sp, color = Muted)
-            )
-            Spacer(Modifier.height(2.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                BasicText(
-                    text = stats.percent.toString(),
-                    style = TextStyle(
-                        fontSize = 40.sp,
-                        lineHeight = 40.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.8).sp,
-                        color = Ink
-                    )
-                )
-                Spacer(Modifier.width(2.dp))
-                BasicText(
-                    text = "%",
-                    modifier = Modifier.padding(bottom = 4.dp),
-                    style = TextStyle(
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Ink2
-                    )
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            val fraction by animateFloatAsState(
-                targetValue = (stats.percent / 100f).coerceIn(0f, 1f),
-                animationSpec = tween(450),
-                label = "meter"
-            )
-            Box(
-                Modifier
-                    .width(170.dp)
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(Color(0xFFE3E9F2))
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(fraction)
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(Blue)
-                )
-            }
-        }
 
-        Spacer(Modifier.width(14.dp))
-
-        Row(
-            modifier = Modifier.padding(bottom = 3.dp),
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp)
-        ) {
-            StatItem(label = "已掌握") {
-                BasicText(
-                    text = stats.masteredCount.toString(),
-                    style = TextStyle(
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Ink
-                    )
-                )
-                BasicText(
-                    text = " / ${stats.total} 张",
-                    style = TextStyle(fontSize = 11.sp, color = Muted)
-                )
-            }
-            StatItem(label = "今日复习") {
-                BasicText(
-                    text = stats.todayReviews.toString(),
-                    style = TextStyle(
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Ink
-                    )
-                )
-                BasicText(
-                    text = " 张",
-                    style = TextStyle(fontSize = 11.sp, color = Muted)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatItem(label: String, value: @Composable () -> Unit) {
-    Column {
-        BasicText(
-            text = label,
-            style = TextStyle(fontSize = 11.sp, color = Muted),
-            maxLines = 1
-        )
-        Spacer(Modifier.height(3.dp))
-        Row(verticalAlignment = Alignment.Bottom) {
-            value()
-        }
-    }
-}

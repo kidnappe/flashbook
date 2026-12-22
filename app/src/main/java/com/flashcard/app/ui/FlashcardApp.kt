@@ -223,7 +223,7 @@ fun FlashcardApp(kernel: AppKernel) {
     }
 
     BackHandler(enabled = settingsOpen) { settingsOpen = false }
-    BackHandler(enabled = screen !is AppScreen.Review || reviewReturn != null) {
+    BackHandler(enabled = !settingsOpen && (screen !is AppScreen.Review || reviewReturn != null)) {
         when (screen) {
             is AppScreen.Reader -> screen = readerReturn
             is AppScreen.Review -> {
@@ -245,8 +245,6 @@ fun FlashcardApp(kernel: AppKernel) {
                 bookSubtitle = if (bookCards.isEmpty()) "暂无卡片" else (currentBook?.subtitle ?: ""),
                 books = books,
                 currentBookId = currentBookId,
-                openMode = shelfOpenMode,
-                onToggleOpenMode = { toggleOpenMode() },
                 onSelectBook = { switchBook(it) },
                 onOpenShelf = {
                     reviewReturn = null
@@ -311,26 +309,14 @@ fun FlashcardApp(kernel: AppKernel) {
             )
         }
 
-        SettingsScreen(
-            visible = settingsOpen,
-            stats = StatsUi(stats.mastered, stats.total, stats.todayReviews),
-            currentMode = mode,
-            onSelectMode = { newMode ->
-                if (newMode != mode) {
-                    mode = newMode
-                    meta.put("ui.carousel_mode", newMode.id)
-                }
-            },
-            onClose = { settingsOpen = false }
-        )
-
         when (val current = screen) {
             is AppScreen.Shelf -> {
                 ShelfScreen(
                     books = books,
-                    cardCount = cards.size,
+                    stats = StatsUi(stats.mastered, stats.total, stats.todayReviews),
                     openMode = shelfOpenMode,
                     onToggleOpenMode = { toggleOpenMode() },
+                    onOpenSettings = { settingsOpen = true },
                     onOpenBook = { book ->
                         if (shelfOpenMode == ShelfOpenMode.CARDS) {
                             if (hasCards(book.id)) {
@@ -369,5 +355,18 @@ fun FlashcardApp(kernel: AppKernel) {
 
             else -> Unit
         }
+
+        SettingsScreen(
+            visible = settingsOpen,
+            stats = StatsUi(stats.mastered, stats.total, stats.todayReviews),
+            currentMode = mode,
+            onSelectMode = { newMode ->
+                if (newMode != mode) {
+                    mode = newMode
+                    meta.put("ui.carousel_mode", newMode.id)
+                }
+            },
+            onClose = { settingsOpen = false }
+        )
     }
 }

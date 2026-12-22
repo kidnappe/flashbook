@@ -15,7 +15,7 @@
 - **复习主场景（卡片模式，队列驱动）**
   - 30 张试点卡（《思想政治教育方法论》专项），数据在 `assets/cards.json`，首次启动同步进 SQLite `cards` 表。
   - 9 种轮转样式，默认 `02 封面流`（`COVERFLOW`），可在设置页切换并持久化到 `app_meta`。
-  - 顶栏：左侧模式切换按钮（卡片/阅读，替换原 book-open 静态图标）、书名（点击弹出书籍列表快速切换，带封面色块与对勾）、右侧书架/设置按钮；已移除自动演示按钮。
+  - 顶栏：左侧直接是书名（点击弹出书籍列表快速切换，带封面色块与对勾）、右侧书架/设置按钮；已移除自动演示按钮与左侧按钮。
   - 卡片点击翻转；底部毛玻璃/半透明三按钮：认识=Good / 模糊=Hard / 忘记了=Again。
   - 设置页：全屏从右推入，常见 App 设置页结构（分组卡片：学习统计 / 复习：轮转样式·每日新卡上限·目标保留率 / 关于），轮转样式为二级子页列表选择。
   - 按 `book_id` 区分卡组：当前仅《思想政治教育方法论》有卡片，其余书显示“暂无卡片”空状态页；切换书籍会持久化到 `app_meta.ui.current_book_id`。
@@ -24,6 +24,7 @@
   - 设置统计改为数据库查询：今日复习=当天去重卡片数；已掌握=Review 状态且 FSRS 间隔 ≥ 21 天。
   - 卡片底部出处（如 `p.170—171`）点击可打开对应 Markdown 书籍并跳到对应锚点，锚点内容金色高亮闪烁。
 - **书架页**
+  - **顶部学习进度区块**：替换原用户名/阅读记录卡片，复用设置页的“学习进度”（本轮掌握度 + 进度条 + 已掌握/今日复习），区块右侧为设置入口（齿轮按钮），点击打开全屏设置页。
   - 顶部个人统计卡：已购、在读、笔记、阅读时长；统计来自阅读进度存储。
   - 上半部分 3D 书架轮转（参考 Wenku8_Flutter `awake_wave` 动效），下半部分书籍网格。
   - 支持搜索、刷新、阅读进度百分比展示。
@@ -168,11 +169,11 @@ flashcard-android/
 │     │     ├─ FlashcardApp.kt          # 根 Composable、AppScreen 状态机、队列驱动评分、页面路由
 │     │     ├─ Carousel.kt              # 9 种卡片轮转几何/动效 + 手势（含小队列去重）
 │     │     ├─ CardFace.kt              # 卡片正反面
-│     │     ├─ Components.kt            # TopBar（模式按钮/书名切换）、RatingBar 等组件
+│     │     ├─ Components.kt            # TopBar（书名切换）、StudyProgressContent、RatingBar 等
 │     │     ├─ SettingsScreen.kt        # 全屏设置页（分组卡片 + 轮转样式子页）
 │     │     ├─ ReviewStatus.kt          # 今日复习完成页、记忆巩固等待页、暂无卡片页
 │     │     ├─ Theme.kt                 # 全局颜色、CarouselMode、springFor、mod
-│     │     ├─ ShelfScreen.kt           # 书架页、3D 书架轮转、网格、搜索、ShelfOpenMode
+│     │     ├─ ShelfScreen.kt           # 书架页、学习进度+设置入口、3D 书架轮转、网格、搜索、ShelfOpenMode
 │     │     ├─ ReaderScreen.kt          # 阅读器主体（分页/滚动、面板、翻页、搜索、进度）
 │     │     ├─ MdPagination.kt          # 分页算法 buildScrollBook/paginateBook 及数据结构
 │     │     └─ ReaderTheme.kt           # 纸张主题、PageTurnStyle、ReaderFont、排版、纸纹背景
@@ -213,7 +214,8 @@ Kotlin 源码统计（2026-12-22）：13 个 `.kt` 文件，约 5,572 行；无 
 - **翻页状态机**：`turnDirection(+1/-1)`、`turnProgress: Animatable<Float>`、`turning/draggingTurn/turnProgressOverride`；手势在 `awaitEachGesture` 内不能直接做 restricted suspension（`snapTo/animateTo`），松手后用 `scope.launch` 执行动画；每个 `BookPageView` 必须自带不透明 `PaperBackground`，否则翻页时两页文字重影。
 - **滚动阅读**：`buildScrollBook` 从 `ParsedBook` 非空行构建，`LazyColumn` 视口通过 `padding(top = statusTop + 62dp, bottom = navBottom + 142dp)` 限制在顶/底栏之间，内容不压到状态栏/工具栏；`snapshotFlow { firstVisibleItemIndex }` 同步 `currentBlockIndex`。
 - **阅读器系统栏**：进入 Reader 时将状态栏/导航栏图标设为浅色，离开恢复深色。
-- **书架模式**：`ShelfOpenMode` 枚举（`READ/CARDS`）在 `ShelfScreen.kt`；切换按钮在**书架页左上角**与**复习页顶栏标题左侧**各有一个，共享同一状态（点击任一处同步更新，持久化 key `app_meta.ui.shelf_open_mode`）。卡片模式下点击有卡片的书进入 Review 并调用 `startSession(bookId)`，无卡片的书 Toast。
+- **书架模式**：`ShelfOpenMode` 枚举（`READ/CARDS`）在 `ShelfScreen.kt`；切换按钮只在**书架页左上角**（卡片页顶栏左侧按钮已删除），状态持久化 key `app_meta.ui.shelf_open_mode`。卡片模式下点击有卡片的书进入 Review 并调用 `startSession(bookId)`，无卡片的书 Toast。
+- **设置入口**：卡片页顶栏右侧齿轮与书架页学习进度区块右侧“设置”入口都可打开全屏设置页；设置页在 FlashcardApp 最顶层渲染，可覆盖书架/阅读器；返回键在设置子页先退子页，否则关闭设置页。
 - **书籍切换与多书隔离**：`ReviewRepository` 的 `stats/masteredIds/buildQueue/nextWaitingDue` 均按 `bookId` 过滤（`FlashcardDao.loadStates(bookId)` 等）；`FlashcardApp` 按 `cards.bookId` 过滤当前书卡片，切换书籍时重建队列与统计。
 - **队列驱动复习**：`FlashcardApp` 持有 `queueIds`（有序卡 id）与 `position`；评分后从队列移除当前卡并 `snapTo` 到同下标（末尾则回 0）；队列空时 `buildQueue()` 再查一次，仍空则看 `nextWaitingDue()` 决定等待页或完成页；`includeEarlyLearning=true` 用于“立即复习”。
 - **FSRS 接入点**：`ReviewScheduler.schedule()` 纯函数；New+Good 间隔=2 天、New+Hard=1 天、New+Again→Learning 10 分钟；Learning/Relearning+Hard/Good→Review；Review+Again→Relearning 且 `lapses+1`。

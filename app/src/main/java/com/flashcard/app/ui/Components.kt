@@ -62,8 +62,6 @@ fun TopBar(
     bookSubtitle: String,
     books: List<Book>,
     currentBookId: String,
-    openMode: ShelfOpenMode,
-    onToggleOpenMode: () -> Unit,
     onSelectBook: (Book) -> Unit,
     onOpenShelf: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -81,37 +79,6 @@ fun TopBar(
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(Color.White)
-                    .border(1.dp, Line, RoundedCornerShape(9.dp))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onToggleOpenMode
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painter = painterResource(
-                        if (openMode == ShelfOpenMode.CARDS) {
-                            R.drawable.ic_mode_cards
-                        } else {
-                            R.drawable.ic_ip_book_open
-                        }
-                    ),
-                    contentDescription = if (openMode == ShelfOpenMode.CARDS) {
-                        "当前为卡片模式，点击切换为阅读模式"
-                    } else {
-                        "当前为阅读模式，点击切换为卡片模式"
-                    },
-                    tint = if (openMode == ShelfOpenMode.CARDS) Blue else Ink,
-                    modifier = Modifier.size(if (openMode == ShelfOpenMode.CARDS) 22.dp else 18.dp)
-                )
-            }
-
             Column(Modifier.weight(1f)) {
                 Box {
                     Row(
@@ -308,6 +275,119 @@ fun RatingBar(
             RateButton("认识", Teal, onKnow, Modifier.weight(1f))
             RateButton("模糊", Amber, onFuzzy, Modifier.weight(1f))
             RateButton("忘记了", Red, onForgot, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+fun StudyProgressContent(
+    stats: StatsUi,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        Column(Modifier.weight(1f)) {
+            BasicText(
+                text = "本轮掌握度",
+                style = TextStyle(fontSize = 11.sp, color = Muted)
+            )
+            Spacer(Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.Bottom) {
+                BasicText(
+                    text = stats.percent.toString(),
+                    style = TextStyle(
+                        fontSize = 40.sp,
+                        lineHeight = 40.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.8).sp,
+                        color = Ink
+                    )
+                )
+                Spacer(Modifier.width(2.dp))
+                BasicText(
+                    text = "%",
+                    modifier = Modifier.padding(bottom = 4.dp),
+                    style = TextStyle(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Ink2
+                    )
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            val fraction by animateFloatAsState(
+                targetValue = (stats.percent / 100f).coerceIn(0f, 1f),
+                animationSpec = tween(450),
+                label = "meter"
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(Color(0xFFE3E9F2))
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(fraction)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(Blue)
+                )
+            }
+        }
+
+        Spacer(Modifier.width(14.dp))
+
+        Row(
+            modifier = Modifier.padding(bottom = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            StudyStatItem(label = "已掌握") {
+                BasicText(
+                    text = stats.masteredCount.toString(),
+                    style = TextStyle(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Ink
+                    )
+                )
+                BasicText(
+                    text = " / ${stats.total} 张",
+                    style = TextStyle(fontSize = 11.sp, color = Muted)
+                )
+            }
+            StudyStatItem(label = "今日复习") {
+                BasicText(
+                    text = stats.todayReviews.toString(),
+                    style = TextStyle(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Ink
+                    )
+                )
+                BasicText(
+                    text = " 张",
+                    style = TextStyle(fontSize = 11.sp, color = Muted)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudyStatItem(label: String, value: @Composable () -> Unit) {
+    Column {
+        BasicText(
+            text = label,
+            style = TextStyle(fontSize = 11.sp, color = Muted),
+            maxLines = 1
+        )
+        Spacer(Modifier.height(3.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            value()
         }
     }
 }

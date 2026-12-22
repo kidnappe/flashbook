@@ -397,9 +397,10 @@ fun BookshelfCarousel(
 @Composable
 fun ShelfScreen(
     books: List<Book>,
-    cardCount: Int,
+    stats: StatsUi,
     openMode: ShelfOpenMode,
     onToggleOpenMode: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenBook: (Book) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
@@ -421,8 +422,6 @@ fun ShelfScreen(
     val scrollState = rememberScrollState()
     val context = LocalContext.current
     val progressMap = remember { ReadingStore.loadAll(context) }
-    val readingCount = books.count { progressMap[it.id] != null }
-    val readingSeconds = progressMap.values.sumOf { it.seconds }
 
     Column(
         modifier = Modifier
@@ -577,11 +576,9 @@ fun ShelfScreen(
             }
         }
 
-        ProfileCard(
-            bookCount = books.size,
-            readingCount = readingCount,
-            cardCount = cardCount,
-            readingSeconds = readingSeconds
+        StudyProgressCard(
+            stats = stats,
+            onOpenSettings = onOpenSettings
         )
 
         Spacer(Modifier.height(10.dp))
@@ -664,14 +661,12 @@ fun ShelfScreen(
 }
 
 @Composable
-private fun ProfileCard(
-    bookCount: Int,
-    readingCount: Int,
-    cardCount: Int,
-    readingSeconds: Long
+private fun StudyProgressCard(
+    stats: StatsUi,
+    onOpenSettings: () -> Unit
 ) {
     val shape = RoundedCornerShape(24.dp)
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 18.dp)
@@ -683,81 +678,46 @@ private fun ProfileCard(
             )
             .clip(shape)
             .background(Color.White)
-            .padding(horizontal = 18.dp, vertical = 16.dp)
+            .padding(start = 18.dp, end = 14.dp, top = 15.dp, bottom = 15.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        StudyProgressContent(
+            stats = stats,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(12.dp))
+        val interaction = remember { MutableInteractionSource() }
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    onClick = onOpenSettings
+                )
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Box(
                 modifier = Modifier
-                    .size(54.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(Color(0xFFDCE8FF), Color(0xFFC5D8FF))
-                        )
-                    ),
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFFF2F6FF)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_ip_user),
-                    contentDescription = null,
+                    painter = painterResource(R.drawable.ic_ip_setting),
+                    contentDescription = "打开设置",
                     tint = BlueDeep,
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.height(5.dp))
             BasicText(
-                text = "周旋zx",
-                style = TextStyle(
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Ink,
-                    letterSpacing = 0.2.sp
-                )
+                text = "设置",
+                style = TextStyle(fontSize = 11.sp, color = Muted)
             )
         }
-        Spacer(Modifier.height(14.dp))
-        Box(Modifier.fillMaxWidth().height(1.dp).background(LineSoft))
-        Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth()) {
-            ProfileStat(Modifier.weight(1f), value = bookCount.toString(), label = "已购")
-            ProfileStat(Modifier.weight(1f), value = readingCount.toString(), label = "在读")
-            ProfileStat(Modifier.weight(1f), value = cardCount.toString(), label = "笔记")
-            ProfileStat(
-                Modifier.weight(1f),
-                value = ReadingStore.formatDuration(readingSeconds),
-                label = "阅读",
-                small = true
-            )
-        }
-    }
-}
-
-@Composable
-private fun ProfileStat(
-    modifier: Modifier = Modifier,
-    value: String,
-    label: String,
-    small: Boolean = false
-) {
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        BasicText(
-            text = value,
-            style = TextStyle(
-                fontSize = if (small) 16.sp else 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = Ink
-            ),
-            maxLines = 1
-        )
-        Spacer(Modifier.height(4.dp))
-        BasicText(
-            text = label,
-            style = TextStyle(fontSize = 11.sp, color = Muted),
-            maxLines = 1
-        )
     }
 }
 
