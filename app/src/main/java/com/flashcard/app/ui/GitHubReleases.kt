@@ -54,8 +54,25 @@ private fun parseGitHubReleases(json: String): List<ChangelogRelease> {
             )
         )
     }
-    return list.sortedByDescending { it.date }
+    return list.sortedWith { a, b ->
+        val va = versionParts(a.version)
+        val vb = versionParts(b.version)
+        val len = maxOf(va.size, vb.size)
+        var cmp = 0
+        for (i in 0 until len) {
+            cmp = vb.getOrElse(i) { 0 }.compareTo(va.getOrElse(i) { 0 })
+            if (cmp != 0) break
+        }
+        if (cmp != 0) cmp else b.date.compareTo(a.date)
+    }
 }
+
+private fun versionParts(version: String): List<Int> = version
+    .trim()
+    .removePrefix("v")
+    .removePrefix("V")
+    .split('.', '-', ' ')
+    .mapNotNull { it.toIntOrNull() }
 
 private fun parseReleaseBody(body: String): List<ChangelogSection> {
     if (body.isBlank()) {
