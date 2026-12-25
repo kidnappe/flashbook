@@ -6,7 +6,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val appVersionName = "1.6"
+val appVersionName = "1.7"
 
 android {
     namespace = "com.flashcard.app"
@@ -16,7 +16,7 @@ android {
         applicationId = "com.flashcard.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
+        versionCode = 9
         versionName = appVersionName
     }
 
