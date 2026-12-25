@@ -9,6 +9,21 @@ app/build/
 *.iml
 local.properties
 captures/
+.cxx/
+.externalNativeBuild/
+
+# Signing / secrets
+*.jks
+*.keystore
+keystore.properties
+.env
+
+# Build artifacts
+app/release/
+*.apk
+*.aab
+*.hprof
+*.log
 
 # Generated screenshots
 screenshots/
