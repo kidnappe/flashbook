@@ -1,17 +1,25 @@
 package com.flashcard.app.ui
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,7 +58,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -66,7 +78,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-private enum class SettingsSubPage { MODE, RECYCLE, CHANGELOG }
+private enum class SettingsSubPage { MODE, RECYCLE, ABOUT }
 
 @Composable
 fun SettingsScreen(
@@ -100,6 +112,11 @@ fun SettingsScreen(
         }.getOrNull().orEmpty()
     }
     val scope = rememberCoroutineScope()
+    var aboutTab by remember { mutableIntStateOf(0) }
+    var releases by remember { mutableStateOf<List<ChangelogRelease>>(AppChangelog) }
+    var releasesFromGitHub by remember { mutableStateOf(false) }
+    var releasesLoading by remember { mutableStateOf(false) }
+    var releasesReloadTick by remember { mutableIntStateOf(0) }
     fun currentContentLabel(): String =
         runCatching { ContentStore.get(context).localManifest()?.let { "v${it.contentVersion}" } ?: "内置" }
             .getOrDefault("内置")
@@ -127,9 +144,29 @@ fun SettingsScreen(
     // 子页面用栈管理：每次返回只弹出栈顶一层
     var subStack by remember { mutableStateOf<List<SettingsSubPage>>(emptyList()) }
     LaunchedEffect(visible) {
-        if (!visible) subStack = emptyList()
+        if (!visible) {
+            subStack = emptyList()
+            aboutTab = 0
+        }
     }
     val currentSubPage = subStack.lastOrNull()
+    // 更新日志优先从 GitHub Releases 拉取，失败或仓库暂未发布时使用内置日志
+    LaunchedEffect(visible, currentSubPage, releasesReloadTick) {
+        if (visible && currentSubPage == SettingsSubPage.ABOUT) {
+            releasesLoading = true
+            val remote = withContext(Dispatchers.IO) {
+                runCatching { GitHubRepo.fetchReleases() }.getOrNull()
+            }
+            if (!remote.isNullOrEmpty()) {
+                releases = remote
+                releasesFromGitHub = true
+            } else {
+                releases = AppChangelog
+                releasesFromGitHub = false
+            }
+            releasesLoading = false
+        }
+    }
     BackHandler(enabled = visible && subStack.isNotEmpty()) {
         subStack = subStack.dropLast(1)
     }
@@ -276,12 +313,11 @@ fun SettingsScreen(
 
                     SectionLabel("关于")
                     GroupCard {
-                        SettingsRow(title = "版本", value = versionName)
-                        RowDivider()
                         SettingsRow(
-                            title = "更新日志",
-                            value = AppChangelog.firstOrNull()?.let { "v${it.version}" }.orEmpty(),
-                            onClick = { subStack = subStack + SettingsSubPage.CHANGELOG }
+                            title = "关于纸牌书",
+                            subtitle = "版本 · 更新记录 · 版权",
+                            value = "v$versionName",
+                            onClick = { subStack = subStack + SettingsSubPage.ABOUT }
                         )
                     }
                 }
@@ -406,17 +442,50 @@ fun SettingsScreen(
             }
 
             AnimatedVisibility(
-                visible = currentSubPage == SettingsSubPage.CHANGELOG,
+                visible = currentSubPage == SettingsSubPage.ABOUT,
                 enter = pageEnterFromRight(),
                 exit = pageExitToRight()
             ) {
+                val aboutHaptics = rememberHaptics()
+                val infinite = rememberInfiniteTransition(label = "aboutRefresh")
+                val spin by infinite.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 360f,
+                    animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
+                    label = "aboutRefreshAngle"
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(AppBg)
                         .statusBarsPadding()
                 ) {
-                    SettingsHeader(title = "更新日志", onBack = { goBack() })
+                    SettingsHeader(title = "", onBack = { goBack() }) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {
+                                        aboutHaptics.tap()
+                                        releasesReloadTick++
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_ip_refresh),
+                                contentDescription = "刷新更新记录",
+                                tint = if (releasesLoading) Blue else Ink2,
+                                modifier = Modifier
+                                    .size(19.dp)
+                                    .rotate(if (releasesLoading) spin else 0f)
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                    }
                     Column(
                         modifier = Modifier
                             .widthIn(max = 720.dp)
@@ -427,59 +496,189 @@ fun SettingsScreen(
                             .padding(start = 16.dp, end = 16.dp, bottom = 28.dp)
                             .windowInsetsPadding(WindowInsets.navigationBars)
                     ) {
-                        AppChangelog.forEach { release ->
-                            Column(modifier = Modifier.padding(top = 20.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    BasicText(
-                                        text = "v${release.version}",
-                                        style = TextStyle(
-                                            fontFamily = AppFont,
-                                            fontSize = 20.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Ink
-                                        )
+                        // 应用图标
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .padding(top = 6.dp)
+                                .size(78.dp)
+                                .clip(RoundedCornerShape(21.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFF3E7CFF), Color(0xFF1B46C8))
                                     )
-                                    Spacer(Modifier.width(8.dp))
-                                    BasicText(
-                                        text = release.date,
-                                        style = TextStyle(
-                                            fontFamily = AppFont,
-                                            fontSize = 12.sp,
-                                            color = Muted,
-                                            fontFeatureSettings = "tnum"
-                                        )
-                                    )
-                                }
-                                Spacer(Modifier.height(2.dp))
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.ic_launcher_foreground),
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        BasicText(
+                            text = "纸牌书",
+                            modifier = Modifier.fillMaxWidth(),
+                            style = TextStyle(
+                                fontFamily = AppFont,
+                                fontSize = 27.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Ink,
+                                textAlign = TextAlign.Center
+                            )
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        BasicText(
+                            text = "教材阅读 · 闪卡复习 · 双端同步",
+                            modifier = Modifier.fillMaxWidth(),
+                            style = TextStyle(
+                                fontFamily = AppFont,
+                                fontSize = 13.sp,
+                                color = Muted,
+                                textAlign = TextAlign.Center
+                            )
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.align(Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            BasicText(
+                                text = "当前版本",
+                                style = TextStyle(
+                                    fontFamily = AppFont,
+                                    fontSize = 12.5.sp,
+                                    color = Muted
+                                )
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(Color(0xFFEDF1FF))
+                                    .padding(horizontal = 11.dp, vertical = 4.dp)
+                            ) {
                                 BasicText(
-                                    text = release.title,
+                                    text = "v$versionName",
                                     style = TextStyle(
                                         fontFamily = AppFont,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = BlueDeep,
+                                        fontFeatureSettings = "tnum"
+                                    )
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(Color(0xFFEDF1FF))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {
+                                            aboutHaptics.tap()
+                                            openUrl(context, GitHubRepo.URL)
+                                        }
+                                    )
+                                    .padding(horizontal = 11.dp, vertical = 4.dp)
+                            ) {
+                                BasicText(
+                                    text = "GitHub 仓库",
+                                    style = TextStyle(
+                                        fontFamily = AppFont,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = BlueDeep
                                     )
                                 )
-                                Spacer(Modifier.height(10.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(18.dp))
+                        // 更新记录 / 版权与声明 分段切换
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFFE8EBF1))
+                                .padding(3.dp)
+                        ) {
+                            AboutTabButton(
+                                label = "更新记录",
+                                selected = aboutTab == 0,
+                                modifier = Modifier.weight(1f),
+                                onClick = { aboutTab = 0 }
+                            )
+                            AboutTabButton(
+                                label = "版权与声明",
+                                selected = aboutTab == 1,
+                                modifier = Modifier.weight(1f),
+                                onClick = { aboutTab = 1 }
+                            )
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        if (aboutTab == 0) {
+                            releases.forEach { release ->
                                 GroupCard {
                                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                                        release.sections.forEachIndexed { sectionIndex, section ->
-                                            if (sectionIndex > 0) Spacer(Modifier.height(14.dp))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             BasicText(
-                                                text = section.title,
+                                                text = "v${release.version}",
                                                 style = TextStyle(
                                                     fontFamily = AppFont,
-                                                    fontSize = 13.sp,
+                                                    fontSize = 13.5.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = Ink
+                                                    color = BlueDeep,
+                                                    fontFeatureSettings = "tnum"
                                                 )
                                             )
-                                            Spacer(Modifier.height(6.dp))
+                                            Spacer(Modifier.weight(1f))
+                                            BasicText(
+                                                text = release.date,
+                                                style = TextStyle(
+                                                    fontFamily = AppFont,
+                                                    fontSize = 12.sp,
+                                                    color = Muted,
+                                                    fontFeatureSettings = "tnum"
+                                                )
+                                            )
+                                        }
+                                        Spacer(Modifier.height(5.dp))
+                                        BasicText(
+                                            text = release.title,
+                                            style = TextStyle(
+                                                fontFamily = AppFont,
+                                                fontSize = 16.sp,
+                                                lineHeight = 21.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Ink
+                                            )
+                                        )
+                                        release.sections.forEach { section ->
+                                            Spacer(Modifier.height(10.dp))
+                                            if (section.title != "更新内容") {
+                                                BasicText(
+                                                    text = section.title,
+                                                    style = TextStyle(
+                                                        fontFamily = AppFont,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = Muted
+                                                    )
+                                                )
+                                                Spacer(Modifier.height(5.dp))
+                                            }
                                             section.items.forEach { item ->
-                                                Row(modifier = Modifier.padding(bottom = 5.dp)) {
+                                                Row(modifier = Modifier.padding(bottom = 6.dp)) {
                                                     Box(
                                                         modifier = Modifier
-                                                            .padding(top = 6.dp)
+                                                            .padding(top = 7.dp)
                                                             .size(4.dp)
                                                             .clip(CircleShape)
                                                             .background(Blue)
@@ -487,10 +686,11 @@ fun SettingsScreen(
                                                     Spacer(Modifier.width(8.dp))
                                                     BasicText(
                                                         text = item,
+                                                        modifier = Modifier.weight(1f),
                                                         style = TextStyle(
                                                             fontFamily = AppFont,
-                                                            fontSize = 13.sp,
-                                                            lineHeight = 19.sp,
+                                                            fontSize = 13.5.sp,
+                                                            lineHeight = 21.sp,
                                                             color = Ink2
                                                         )
                                                     )
@@ -499,9 +699,80 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
+                                Spacer(Modifier.height(12.dp))
+                            }
+                            BasicText(
+                                text = if (releasesFromGitHub) {
+                                    "更新记录同步自 GitHub Releases"
+                                } else {
+                                    "离线内置更新日志 · 联网后自动从 GitHub Releases 拉取"
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp),
+                                style = TextStyle(
+                                    fontFamily = AppFont,
+                                    fontSize = 11.5.sp,
+                                    color = Muted,
+                                    textAlign = TextAlign.Center
+                                )
+                            )
+                        } else {
+                            GroupCard {
+                                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
+                                    BasicText(
+                                        text = "「纸牌书」（FlashBook）是一款离线优先的教材阅读与闪卡复习工具，由 zhouxuan 自 2026 年起开发。",
+                                        style = TextStyle(
+                                            fontFamily = AppFont,
+                                            fontSize = 13.5.sp,
+                                            lineHeight = 21.sp,
+                                            color = Ink2
+                                        )
+                                    )
+                                    Spacer(Modifier.height(12.dp))
+                                    BasicText(
+                                        text = "© 2026 zhouxuan。保留所有权利。第三方组件许可见下方列表。",
+                                        style = TextStyle(
+                                            fontFamily = AppFont,
+                                            fontSize = 13.5.sp,
+                                            lineHeight = 21.sp,
+                                            color = Ink2
+                                        )
+                                    )
+                                    Spacer(Modifier.height(14.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        AboutLinkPill("GitHub 仓库") {
+                                            openUrl(context, GitHubRepo.URL)
+                                        }
+                                        AboutLinkPill("问题反馈") {
+                                            openUrl(context, GitHubRepo.ISSUES_URL)
+                                        }
+                                    }
+                                    Spacer(Modifier.height(16.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(1.dp)
+                                            .background(LineSoft)
+                                    )
+                                    Spacer(Modifier.height(14.dp))
+                                    BasicText(
+                                        text = "第三方组件",
+                                        style = TextStyle(
+                                            fontFamily = AppFont,
+                                            fontSize = 12.sp,
+                                            color = Muted
+                                        )
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    ThirdPartyRow("Kotlin / AndroidX", "Compose · Material3")
+                                    ThirdPartyRow("FSRS", "FSRS-6")
+                                    ThirdPartyRow("IconPark", "Apache-2.0")
+                                    ThirdPartyRow("隶书字体", "系统字体子集")
+                                }
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(16.dp))
                     }
                 }
             }
@@ -510,8 +781,113 @@ fun SettingsScreen(
     }
 }
 
+private fun openUrl(context: Context, url: String) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }.onFailure {
+        Toast.makeText(context, "无法打开链接", Toast.LENGTH_SHORT).show()
+    }
+}
+
 @Composable
-private fun SettingsHeader(title: String, onBack: () -> Unit) {
+private fun AboutTabButton(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val haptics = rememberHaptics()
+    Box(
+        modifier = modifier
+            .height(38.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(if (selected) Color.White else Color.Transparent)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        BasicText(
+            text = label,
+            style = TextStyle(
+                fontFamily = AppFont,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (selected) Ink else Muted
+            )
+        )
+    }
+}
+
+@Composable
+private fun AboutLinkPill(label: String, onClick: () -> Unit) {
+    val haptics = rememberHaptics()
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFFEDF1FF))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        BasicText(
+            text = label,
+            style = TextStyle(
+                fontFamily = AppFont,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = BlueDeep
+            )
+        )
+    }
+}
+
+@Composable
+private fun ThirdPartyRow(name: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        BasicText(
+            text = name,
+            modifier = Modifier.weight(1f),
+            style = TextStyle(
+                fontFamily = AppFont,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = Ink
+            )
+        )
+        BasicText(
+            text = value,
+            style = TextStyle(
+                fontFamily = AppFont,
+                fontSize = 12.5.sp,
+                color = Muted
+            )
+        )
+    }
+}
+
+@Composable
+private fun SettingsHeader(
+    title: String,
+    onBack: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null
+) {
     val haptics = rememberHaptics()
     Row(
         modifier = Modifier
@@ -546,6 +922,10 @@ private fun SettingsHeader(title: String, onBack: () -> Unit) {
             text = title,
             style = TextPageTitle
         )
+        if (trailing != null) {
+            Spacer(Modifier.weight(1f))
+            trailing()
+        }
     }
 }
 
@@ -585,6 +965,7 @@ private fun RowDivider() {
 private fun SettingsRow(
     title: String,
     value: String = "",
+    subtitle: String? = null,
     onClick: (() -> Unit)? = null
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -592,7 +973,7 @@ private fun SettingsRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .height(if (subtitle == null) 52.dp else 62.dp)
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
@@ -610,16 +991,29 @@ private fun SettingsRow(
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        BasicText(
-            text = title,
-            modifier = Modifier.weight(1f),
-            style = TextStyle(
-                fontFamily = AppFont,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                color = Ink
+        Column(modifier = Modifier.weight(1f)) {
+            BasicText(
+                text = title,
+                style = TextStyle(
+                    fontFamily = AppFont,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Ink
+                )
             )
-        )
+            if (subtitle != null) {
+                Spacer(Modifier.height(2.dp))
+                BasicText(
+                    text = subtitle,
+                    style = TextStyle(
+                        fontFamily = AppFont,
+                        fontSize = 11.5.sp,
+                        color = Muted
+                    ),
+                    maxLines = 1
+                )
+            }
+        }
         if (value.isNotEmpty()) {
             BasicText(
                 text = value,

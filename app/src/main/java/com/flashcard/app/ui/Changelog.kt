@@ -15,6 +15,22 @@ data class ChangelogRelease(
 /** 应用更新日志，按版本倒序排列，展示在设置页“关于 → 更新日志” */
 val AppChangelog: List<ChangelogRelease> = listOf(
     ChangelogRelease(
+        version = "1.8",
+        date = "2026-12-25",
+        title = "关于页改版与 GitHub 更新日志",
+        sections = listOf(
+            ChangelogSection(
+                "关于与更新记录",
+                listOf(
+                    "关于页改版：应用图标、版本信息、更新记录与版权声明分区展示",
+                    "更新日志改为从 GitHub Releases 自动拉取，离线时使用内置日志兜底",
+                    "刷新按钮移至右上角，去除英文名与平台标签，界面更简洁",
+                    "版权与声明页新增 GitHub 仓库与问题反馈入口"
+                )
+            )
+        )
+    ),
+    ChangelogRelease(
         version = "1.7",
         date = "2026-12-25",
         title = "设置页整理与更新日志",
