@@ -3,6 +3,7 @@ package com.flashcard.app.model
 import android.content.Context
 import org.json.JSONObject
 
+@androidx.compose.runtime.Immutable
 data class Book(
     val id: String,
     val title: String,
@@ -48,8 +49,16 @@ object BooksRepository {
         }
     }
 
+    private val parsedCache = java.util.concurrent.ConcurrentHashMap<String, ParsedBook>()
+
     fun readMarkdown(context: Context, book: Book): String =
         context.assets.open(book.asset).bufferedReader(Charsets.UTF_8).use { it.readText() }
+
+    fun peekParsed(bookId: String): ParsedBook? = parsedCache[bookId]
+
+    fun readParsed(context: Context, book: Book): ParsedBook =
+        parsedCache[book.id] ?: MdParser.parse(readMarkdown(context, book))
+            .also { parsedCache.putIfAbsent(book.id, it) }
 }
 
 data class MdBlock(

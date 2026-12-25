@@ -26,6 +26,7 @@ class FlashcardDao(private val db: AppDatabase) {
                     put("page", card.page)
                     put("source", card.source)
                     put("links_json", card.linksJson)
+                    put("cloze_json", card.clozeJson)
                     put("updated_at", now)
                 }
                 database.insertWithOnConflict(
@@ -53,6 +54,23 @@ class FlashcardDao(private val db: AppDatabase) {
                     SQLiteDatabase.CONFLICT_IGNORE
                 )
             }
+            // 清理 assets 中已不存在的旧卡片（例如已并入上位概念卡片的子项卡）
+            if (cards.isNotEmpty()) {
+                val placeholders = cards.joinToString(",") { "?" }
+                database.delete(
+                    AppDatabase.TABLE_CARDS,
+                    "id NOT IN ($placeholders)",
+                    cards.map { it.id }.toTypedArray()
+                )
+                database.delete(
+                    AppDatabase.TABLE_CARD_STATES,
+                    "card_id NOT IN (SELECT id FROM ${AppDatabase.TABLE_CARDS})",
+                    null
+                )
+            } else {
+                database.delete(AppDatabase.TABLE_CARDS, null, null)
+                database.delete(AppDatabase.TABLE_CARD_STATES, null, null)
+            }
         }
     }
 
@@ -62,7 +80,8 @@ class FlashcardDao(private val db: AppDatabase) {
             AppDatabase.TABLE_CARDS,
             arrayOf(
                 "id", "title", "content", "prompt", "analysis", "kind",
-                "chapter", "page", "source", "book_id", "deck_id", "links_json"
+                "chapter", "page", "source", "book_id", "deck_id", "links_json",
+                "cloze_json"
             ),
             null,
             null,
@@ -83,7 +102,8 @@ class FlashcardDao(private val db: AppDatabase) {
                     source = cursor.getString(8),
                     bookId = cursor.getString(9),
                     deckId = cursor.getString(10),
-                    linksJson = cursor.getString(11)
+                    linksJson = cursor.getString(11),
+                    clozeJson = cursor.getString(12)
                 )
             }
         }

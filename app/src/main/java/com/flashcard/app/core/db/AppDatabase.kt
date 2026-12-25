@@ -20,7 +20,11 @@ class AppDatabase private constructor(context: Context) :
         db.execSQL(CREATE_APP_META)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE cards ADD COLUMN cloze_json TEXT NOT NULL DEFAULT '[]'")
+        }
+    }
 
     fun <T> inTransaction(block: (SQLiteDatabase) -> T): T {
         val db = writableDatabase
@@ -36,7 +40,7 @@ class AppDatabase private constructor(context: Context) :
 
     companion object {
         const val DB_NAME = "flashcard.db"
-        const val DB_VERSION = 1
+        const val DB_VERSION = 2
 
         const val TABLE_CARDS = "cards"
         const val TABLE_CARD_STATES = "card_states"
@@ -66,6 +70,7 @@ class AppDatabase private constructor(context: Context) :
                 page TEXT NOT NULL DEFAULT '',
                 source TEXT NOT NULL DEFAULT '',
                 links_json TEXT NOT NULL DEFAULT '[]',
+                cloze_json TEXT NOT NULL DEFAULT '[]',
                 updated_at INTEGER NOT NULL DEFAULT 0
             )
         """

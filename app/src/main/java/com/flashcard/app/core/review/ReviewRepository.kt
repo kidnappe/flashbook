@@ -46,10 +46,26 @@ class ReviewRepository(
     private val dao = FlashcardDao(db)
     private val engine = FsrsEngine(params)
 
-    val dailyNewLimit: Int = 20
+    private val dailyNewLimitKey = "review.daily_new_limit"
+    private val desiredRetentionKey = "review.desired_retention"
+
+    val dailyNewLimit: Int
+        get() = meta.get(dailyNewLimitKey)?.toIntOrNull()?.coerceIn(1, 200) ?: 20
+
+    var desiredRetention: Double
+        get() = meta.get(desiredRetentionKey)?.toDoubleOrNull()?.coerceIn(0.7, 0.97) ?: 0.9
+        set(value) {
+            meta.put(desiredRetentionKey, value.coerceIn(0.7, 0.97).toString())
+        }
+
     val masteredMinIntervalDays: Int = 21
 
+    private fun syncRetention() {
+        params.desiredRetention = desiredRetention
+    }
+
     fun stats(bookId: String, now: Long = clock()): ReviewStats {
+        syncRetention()
         val states = dao.loadStates(bookId)
         val mastered = states.count {
             it.state == ReviewState.REVIEW &&
@@ -64,6 +80,7 @@ class ReviewRepository(
     }
 
     fun masteredIds(bookId: String): Set<String> {
+        syncRetention()
         val ids = HashSet<String>()
         for (state in dao.loadStates(bookId)) {
             if (state.state == ReviewState.REVIEW &&
@@ -78,9 +95,12 @@ class ReviewRepository(
     fun buildQueue(
         bookId: String,
         now: Long = clock(),
-        includeEarlyLearning: Boolean = false
+        includeEarlyLearning: Boolean = false,
+        allowedIds: Set<String>? = null
     ): List<String> {
-        val states = dao.loadStates(bookId)
+        syncRetention()
+        val allStates = dao.loadStates(bookId)
+        val states = if (allowedIds == null) allStates else allStates.filter { it.cardId in allowedIds }
         val (start, end) = dayBounds(now)
         val introduced = dao.countNewIntroducedBetween(start, end, bookId)
         return ReviewQueuePlanner.plan(
@@ -93,8 +113,13 @@ class ReviewRepository(
     }
 
     /** 学习/重学中尚未到期的最早时间，用于等待页倒计时 */
-    fun nextWaitingDue(bookId: String, now: Long = clock()): Long? {
+    fun nextWaitingDue(
+        bookId: String,
+        now: Long = clock(),
+        allowedIds: Set<String>? = null
+    ): Long? {
         return dao.loadStates(bookId)
+            .filter { allowedIds == null || it.cardId in allowedIds }
             .filter {
                 (it.state == ReviewState.LEARNING || it.state == ReviewState.RELEARNING) &&
                     it.due > now
@@ -108,6 +133,7 @@ class ReviewRepository(
         now: Long = clock(),
         elapsedMs: Long = 0L
     ): RateResult {
+        syncRetention()
         val deviceId = meta.get("device_id") ?: ""
         val scheduled = db.inTransaction {
             val current = dao.loadState(cardId) ?: CardState(cardId)

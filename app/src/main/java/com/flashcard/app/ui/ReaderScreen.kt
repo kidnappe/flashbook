@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -40,11 +41,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -92,15 +95,20 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -113,10 +121,13 @@ import com.flashcard.app.model.ReaderPrefs
 import com.flashcard.app.model.ReaderPrefsStore
 import com.flashcard.app.model.ReadingProgress
 import com.flashcard.app.model.ReadingStore
+import com.flashcard.app.model.TextSpan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -146,10 +157,14 @@ fun ReaderScreen(
     book: Book,
     anchor: String?,
     pageLabel: String?,
-    onBack: () -> Unit
+    spans: List<TextSpan> = emptyList(),
+    onBack: () -> Unit,
+    onReady: () -> Unit = {},
+    visible: Boolean = true
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val haptics = rememberHaptics()
     val densityScope = LocalDensity.current
     val density = densityScope.density
     val statusTop = with(densityScope) { WindowInsets.statusBars.getTop(this).toDp() }
@@ -157,7 +172,8 @@ fun ReaderScreen(
     val searchFocusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
-    DisposableEffect(Unit) {
+    DisposableEffect(visible) {
+        if (!visible) return@DisposableEffect onDispose { }
         val window = view.context.findActivity()?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         controller?.isAppearanceLightStatusBars = false
@@ -168,15 +184,18 @@ fun ReaderScreen(
         }
     }
 
-    var parsed by remember(book.id) { mutableStateOf<ParsedBook?>(null) }
+    var parsed by remember(book.id) {
+        mutableStateOf(BooksRepository.peekParsed(book.id))
+    }
     var error by remember(book.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(book.id) {
-        try {
-            val raw = withContext(Dispatchers.IO) { BooksRepository.readMarkdown(context, book) }
-            parsed = withContext(Dispatchers.Default) { MdParser.parse(raw) }
-        } catch (e: Exception) {
-            error = e.message ?: "读取本地 Markdown 失败"
+        if (parsed == null) {
+            try {
+                parsed = withContext(Dispatchers.IO) { BooksRepository.readParsed(context, book) }
+            } catch (e: Exception) {
+                error = e.message ?: "读取本地 Markdown 失败"
+            }
         }
     }
 
@@ -195,7 +214,7 @@ fun ReaderScreen(
     val savedProgress = remember(book.id) { ReadingStore.load(context, book.id) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val horizontalPad = 24.dp
+        val horizontalPad = ((maxWidth - 720.dp) / 2).coerceAtLeast(24.dp)
         val contentTop = statusTop + 62.dp
         val contentBottom = navBottom + 142.dp
         val contentWidthPx = with(densityScope) { (maxWidth - horizontalPad * 2).roundToPx() }
@@ -203,10 +222,19 @@ fun ReaderScreen(
             .coerceAtLeast(160)
         val screenWidthPx = with(densityScope) { maxWidth.roundToPx() }
 
-        var paginated by remember(book.id) { mutableStateOf<PaginatedBook?>(null) }
+        val paginationCacheKey = "${book.id}|${prefs.fontSize}|${prefs.lineSpacing}|${prefs.fontFamilyId}|" +
+            "${contentWidthPx}|${contentHeightPx}|${densityScope.density}"
+        var paginated by remember(book.id) {
+            mutableStateOf(ReaderPaginationCache.get(paginationCacheKey))
+        }
         var paginating by remember { mutableStateOf(false) }
-        val scrollBook = remember(parsed, book.id) {
-            parsed?.let { buildScrollBook(it, book) }
+        val scrollBook = remember(parsed, book.id, pageTurnStyle) {
+            val p = parsed
+            if (p != null && pageTurnStyle == PageTurnStyle.SCROLL) {
+                ReaderScrollCache.get(book.id) { buildScrollBook(p, book) }
+            } else {
+                null
+            }
         }
 
         fun resolveScrollStart(data: ScrollBook): Pair<Int, String?> {
@@ -261,19 +289,47 @@ fun ReaderScreen(
             rememberLazyListState(initialFirstVisibleItemIndex = initialScrollStart?.first ?: 0)
         }
 
+        fun paginationTargetBlock(p: ParsedBook): Int {
+            if (!anchor.isNullOrEmpty()) {
+                val idx = p.blocks.indexOfFirst { it.anchor == anchor }
+                if (idx >= 0) return idx
+                if (!pageLabel.isNullOrEmpty()) return (p.blocks.size - 1).coerceAtLeast(0)
+            }
+            if (savedProgress != null) {
+                val savedAnchor = savedProgress.anchor
+                if (!savedAnchor.isNullOrEmpty()) {
+                    val idx = p.blocks.indexOfFirst { it.anchor == savedAnchor }
+                    if (idx >= 0) return idx
+                }
+                if (savedProgress.blockIndex >= 0 && savedProgress.blockIndex < p.blocks.size) {
+                    return savedProgress.blockIndex
+                }
+            }
+            if (!pageLabel.isNullOrEmpty()) return (p.blocks.size - 1).coerceAtLeast(0)
+            return 0
+        }
+
         LaunchedEffect(
             parsed,
             prefs.fontSize,
             prefs.lineSpacing,
             prefs.fontFamilyId,
             contentWidthPx,
-            contentHeightPx
+            contentHeightPx,
+            pageTurnStyle
         ) {
+            if (pageTurnStyle == PageTurnStyle.SCROLL) return@LaunchedEffect
             val p = parsed ?: return@LaunchedEffect
+            val cacheKey = paginationCacheKey
+            ReaderPaginationCache.get(cacheKey)?.let {
+                paginated = it
+                paginating = false
+                return@LaunchedEffect
+            }
             paginating = true
-            delay(50)
-            val result = paginateBook(
-                parsed = p,
+            val prepared = withContext(Dispatchers.Default) { prepareBook(p, book) }
+            val paginator = BookPaginator(
+                prepared = prepared,
                 book = book,
                 typography = typography,
                 textMeasurer = textMeasurer,
@@ -281,8 +337,29 @@ fun ReaderScreen(
                 heightPx = contentHeightPx,
                 density = densityScope
             )
-            paginated = result
+            // 先排到目标出处所在页，立即显示；剩余页面在后台继续补齐
+            val targetBlock = paginationTargetBlock(p)
+            while (!paginator.isFinished && !paginator.passedBlock(targetBlock)) {
+                paginator.step(30)
+                yield()
+            }
+            if (!paginator.isFinished && !paginator.hasFlushedBlock(targetBlock)) {
+                paginator.flushCurrentPage()
+            }
+            paginated = paginator.snapshot()
             paginating = false
+            var steps = 0
+            while (!paginator.isFinished) {
+                paginator.step(30)
+                steps++
+                yield()
+                if (!paginator.isFinished && steps % 6 == 0) {
+                    paginated = paginator.snapshot()
+                }
+            }
+            val finalBook = paginator.snapshot()
+            paginated = finalBook
+            ReaderPaginationCache.put(cacheKey, finalBook)
         }
 
         var currentPage by remember(book.id) { mutableIntStateOf(0) }
@@ -290,6 +367,7 @@ fun ReaderScreen(
         var initialized by remember(book.id) { mutableStateOf(false) }
         var scrollInitialized by remember(book.id) { mutableStateOf(false) }
         var flashAnchor by remember(book.id) { mutableStateOf<String?>(null) }
+        var flashSpans by remember(book.id) { mutableStateOf<List<TextSpan>>(emptyList()) }
         var flashNonce by remember(book.id) { mutableIntStateOf(0) }
         var turnDirection by remember(book.id) { mutableIntStateOf(0) }
         val turnProgress = remember { Animatable(0f) }
@@ -301,6 +379,19 @@ fun ReaderScreen(
         var searchOpen by remember { mutableStateOf(false) }
         var searchQuery by remember { mutableStateOf("") }
         var sessionSeconds by remember(book.id) { mutableLongStateOf(savedProgress?.seconds ?: 0L) }
+
+        LaunchedEffect(error, parsed, paginated, initialized, pageTurnStyle, scrollBook) {
+            val ready = error != null || (
+                parsed != null && (
+                    if (pageTurnStyle == PageTurnStyle.SCROLL) {
+                        scrollBook != null
+                    } else {
+                        paginated != null && initialized
+                    }
+                )
+            )
+            if (ready) onReady()
+        }
 
         BackHandler(enabled = panel != null || searchOpen) {
             when {
@@ -327,61 +418,69 @@ fun ReaderScreen(
             return if (idx >= 0) idx else p.pages.lastIndex.coerceAtLeast(0)
         }
 
+        fun resolvePagedStart(p: PaginatedBook): Pair<Int, String?> {
+            var targetPage = -1
+            var targetAnchor: String? = null
+
+            if (!anchor.isNullOrEmpty()) {
+                p.anchorToPage[anchor]?.let {
+                    targetPage = it
+                    targetAnchor = anchor
+                }
+                if (targetPage < 0 && !pageLabel.isNullOrEmpty()) {
+                    val printed = Regex("p\\.(\\d+)")
+                        .find(pageLabel)?.groupValues?.get(1)?.toIntOrNull()
+                    if (printed != null) {
+                        var idx = p.pages.indexOfFirst { page ->
+                            page.segments.any { it.printedPage == printed }
+                        }
+                        if (idx < 0) idx = p.pages.indexOfFirst { it.printedPage >= printed }
+                        if (idx >= 0) {
+                            targetPage = idx
+                            targetAnchor = p.pages[idx].segments.firstOrNull { it.anchor != null }?.anchor
+                        }
+                    }
+                }
+            }
+
+            if (targetPage < 0 && savedProgress != null) {
+                val savedAnchor = savedProgress.anchor
+                if (!savedAnchor.isNullOrEmpty()) {
+                    p.anchorToPage[savedAnchor]?.let {
+                        targetPage = it
+                        targetAnchor = savedAnchor
+                    }
+                }
+                if (targetPage < 0 && savedProgress.blockIndex >= 0) {
+                    targetPage = findPageForBlock(p, savedProgress.blockIndex)
+                }
+                if (targetPage < 0 && savedProgress.percent > 0f) {
+                    targetPage = (savedProgress.percent * p.pages.size)
+                        .roundToInt()
+                        .coerceIn(0, p.pages.lastIndex)
+                }
+            }
+            if (targetPage < 0) targetPage = 0
+            return targetPage.coerceIn(0, p.pages.lastIndex) to targetAnchor
+        }
+
         // Paged mode: initial location resolution and position restoration on repagination.
         LaunchedEffect(paginated, pageTurnStyle) {
             if (pageTurnStyle == PageTurnStyle.SCROLL) return@LaunchedEffect
             val p = paginated ?: return@LaunchedEffect
             if (p.pages.isEmpty()) return@LaunchedEffect
             if (!initialized) {
-                var targetPage = -1
-                var targetAnchor: String? = null
-
-                if (!anchor.isNullOrEmpty()) {
-                    p.anchorToPage[anchor]?.let {
-                        targetPage = it
-                        targetAnchor = anchor
-                    }
-                    if (targetPage < 0 && !pageLabel.isNullOrEmpty()) {
-                        val printed = Regex("p\\.(\\d+)")
-                            .find(pageLabel)?.groupValues?.get(1)?.toIntOrNull()
-                        if (printed != null) {
-                            var idx = p.pages.indexOfFirst { page ->
-                                page.segments.any { it.printedPage == printed }
-                            }
-                            if (idx < 0) idx = p.pages.indexOfFirst { it.printedPage >= printed }
-                            if (idx >= 0) {
-                                targetPage = idx
-                                targetAnchor = p.pages[idx].segments.firstOrNull { it.anchor != null }?.anchor
-                            }
-                        }
-                    }
-                }
-
-                if (targetPage < 0 && savedProgress != null) {
-                    val savedAnchor = savedProgress.anchor
-                    if (!savedAnchor.isNullOrEmpty()) {
-                        p.anchorToPage[savedAnchor]?.let {
-                            targetPage = it
-                            targetAnchor = savedAnchor
-                        }
-                    }
-                    if (targetPage < 0 && savedProgress.blockIndex >= 0) {
-                        targetPage = findPageForBlock(p, savedProgress.blockIndex)
-                    }
-                    if (targetPage < 0 && savedProgress.percent > 0f) {
-                        targetPage = (savedProgress.percent * p.pages.size)
-                            .roundToInt()
-                            .coerceIn(0, p.pages.lastIndex)
-                    }
-                }
-                if (targetPage < 0) targetPage = 0
-                currentPage = targetPage.coerceIn(0, p.pages.lastIndex)
+                val (targetPage, targetAnchor) = resolvePagedStart(p)
+                currentPage = targetPage
                 currentBlockIndex = p.pages[currentPage].firstBlockIndex
                 initialized = true
 
                 if (!anchor.isNullOrEmpty() || !pageLabel.isNullOrEmpty()) {
+                    val spanAnchor = spans.firstOrNull()?.anchor
                     val flash = targetAnchor
+                        ?: spanAnchor
                         ?: p.pages[currentPage].segments.firstOrNull { it.anchor != null }?.anchor
+                    flashSpans = spans
                     if (!flash.isNullOrEmpty()) {
                         flashAnchor = flash
                         flashNonce++
@@ -409,8 +508,11 @@ fun ReaderScreen(
                 initialized = true
                 scrollInitialized = true
                 if (!anchor.isNullOrEmpty() || !pageLabel.isNullOrEmpty()) {
+                    val spanAnchor = spans.firstOrNull()?.anchor
                     val flash = targetAnchor
+                        ?: spanAnchor
                         ?: data.blocks[targetIndex].segments.firstOrNull { it.anchor != null }?.anchor
+                    flashSpans = spans
                     if (!flash.isNullOrEmpty()) {
                         flashAnchor = flash
                         flashNonce++
@@ -441,7 +543,10 @@ fun ReaderScreen(
         LaunchedEffect(flashAnchor, flashNonce) {
             val a = flashAnchor ?: return@LaunchedEffect
             delay(2300)
-            if (flashAnchor == a) flashAnchor = null
+            if (flashAnchor == a) {
+                flashAnchor = null
+                flashSpans = emptyList()
+            }
         }
 
         fun persistProgress() {
@@ -560,7 +665,20 @@ fun ReaderScreen(
 
         val pages = paginated?.pages ?: emptyList()
         val pageCount = pages.size
-        val safePage = currentPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+        val initialResolvedPage = remember(paginated, initialized, pageTurnStyle) {
+            if (pageTurnStyle != PageTurnStyle.SCROLL && !initialized &&
+                paginated != null && paginated!!.pages.isNotEmpty()
+            ) {
+                resolvePagedStart(paginated!!).first
+            } else {
+                null
+            }
+        }
+        val safePage = if (initialResolvedPage != null) {
+            initialResolvedPage
+        } else {
+            currentPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+        }
         val scrollBlocks = scrollBook?.blocks ?: emptyList()
         val scrollOrdinal = scrollBook?.blockIndexToItem?.get(currentBlockIndex)
             ?: scrollListState.firstVisibleItemIndex.coerceIn(0, (scrollBlocks.size - 1).coerceAtLeast(0))
@@ -755,8 +873,8 @@ fun ReaderScreen(
                                     .fillMaxSize()
                                     .padding(top = contentTop, bottom = contentBottom),
                                 contentPadding = PaddingValues(
-                                    start = 24.dp,
-                                    end = 24.dp,
+                                    start = horizontalPad,
+                                    end = horizontalPad,
                                     top = 2.dp,
                                     bottom = 8.dp
                                 )
@@ -772,6 +890,7 @@ fun ReaderScreen(
                                                 typography = typography,
                                                 theme = theme,
                                                 flashAnchor = flashAnchor,
+                                                flashSpans = flashSpans,
                                                 flashNonce = flashNonce
                                             )
                                         }
@@ -792,9 +911,11 @@ fun ReaderScreen(
                                 typography = typography,
                                 theme = theme,
                                 flashAnchor = flashAnchor,
+                                flashSpans = flashSpans,
                                 flashNonce = flashNonce,
                                 topPad = contentTop,
                                 bottomPad = contentBottom,
+                                horizontalPad = horizontalPad,
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
@@ -812,6 +933,7 @@ fun ReaderScreen(
                                             theme = theme,
                                             topPad = contentTop,
                                             bottomPad = contentBottom,
+                                            horizontalPad = horizontalPad,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     } else {
@@ -824,6 +946,7 @@ fun ReaderScreen(
                                             theme = theme,
                                             topPad = contentTop,
                                             bottomPad = contentBottom,
+                                            horizontalPad = horizontalPad,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
@@ -841,6 +964,7 @@ fun ReaderScreen(
                                             flashNonce = 0,
                                             topPad = contentTop,
                                             bottomPad = contentBottom,
+                                            horizontalPad = horizontalPad,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                         Box(
@@ -858,6 +982,7 @@ fun ReaderScreen(
                                                 flashNonce = 0,
                                                 topPad = contentTop,
                                                 bottomPad = contentBottom,
+                                                horizontalPad = horizontalPad,
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                             Box(
@@ -920,16 +1045,19 @@ fun ReaderScreen(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            onClick = { panel = null }
+                            onClick = {
+                                haptics.tap()
+                                panel = null
+                            }
                         )
                 )
             }
 
-            // TOC left drawer
+            // TOC left drawer（支持左滑跟手收起）
             AnimatedVisibility(
                 visible = panel == ReaderPanel.TOC && !searchOpen,
-                enter = slideInHorizontally { -it } + fadeIn(),
-                exit = slideOutHorizontally { -it } + fadeOut(),
+                enter = pageEnterFromLeft(),
+                exit = pageExitToLeft(),
                 modifier = Modifier.align(Alignment.TopStart)
             ) {
                 TocDrawer(
@@ -940,7 +1068,8 @@ fun ReaderScreen(
                     onSelectBlock = { blockIndex ->
                         jumpToBlock(blockIndex)
                         panel = null
-                    }
+                    },
+                    onDismiss = { panel = null }
                 )
             }
 
@@ -1044,7 +1173,9 @@ fun ReaderScreen(
                 ) {
                     Row(
                         modifier = Modifier
+                            .widthIn(max = 640.dp)
                             .fillMaxWidth()
+                            .align(Alignment.CenterHorizontally)
                             .padding(horizontal = 14.dp)
                             .height(38.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -1080,7 +1211,9 @@ fun ReaderScreen(
 
                     Row(
                         modifier = Modifier
+                            .widthIn(max = 640.dp)
                             .fillMaxWidth()
+                            .align(Alignment.CenterHorizontally)
                             .padding(horizontal = 10.dp)
                             .height(54.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -1228,6 +1361,7 @@ fun ReaderScreen(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                     onClick = {
+                                        haptics.tap()
                                         searchOpen = false
                                         searchQuery = ""
                                     }
@@ -1263,6 +1397,7 @@ fun ReaderScreen(
                                                 interactionSource = remember { MutableInteractionSource() },
                                                 indication = null,
                                                 onClick = {
+                                                    haptics.snap()
                                                     jumpToBlock(blockIndex)
                                                     searchOpen = false
                                                     searchQuery = ""
@@ -1308,6 +1443,7 @@ private fun CurlTurnView(
     theme: PaperTheme,
     topPad: Dp,
     bottomPad: Dp,
+    horizontalPad: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
     val densityScope = LocalDensity.current
@@ -1331,6 +1467,7 @@ private fun CurlTurnView(
             flashNonce = 0,
             topPad = topPad,
             bottomPad = bottomPad,
+            horizontalPad = horizontalPad,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -1398,6 +1535,7 @@ private fun CurlTurnView(
                     flashNonce = 0,
                     topPad = topPad,
                     bottomPad = bottomPad,
+                    horizontalPad = horizontalPad,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1467,9 +1605,11 @@ private fun BookPageView(
     typography: ReaderTypography,
     theme: PaperTheme,
     flashAnchor: String?,
+    flashSpans: List<TextSpan> = emptyList(),
     flashNonce: Int,
     topPad: Dp,
     bottomPad: Dp,
+    horizontalPad: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier.fillMaxSize().clipToBounds()) {
@@ -1477,7 +1617,7 @@ private fun BookPageView(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp)
+                .padding(horizontal = horizontalPad)
                 .padding(top = topPad, bottom = bottomPad)
         ) {
             page.segments.forEach { segment ->
@@ -1486,6 +1626,7 @@ private fun BookPageView(
                     typography = typography,
                     theme = theme,
                     flashAnchor = flashAnchor,
+                    flashSpans = flashSpans,
                     flashNonce = flashNonce
                 )
             }
@@ -1499,9 +1640,22 @@ private fun SegmentView(
     typography: ReaderTypography,
     theme: PaperTheme,
     flashAnchor: String?,
+    flashSpans: List<TextSpan> = emptyList(),
     flashNonce: Int
 ) {
-    val flashing = flashAnchor != null && segment.anchor == flashAnchor
+    val spanHit = flashSpans.firstOrNull { span ->
+        span.anchor == segment.anchor &&
+            span.end > segment.blockOffset &&
+            span.start < segment.blockOffset + segment.text.length
+    }
+    val localStart = spanHit?.let {
+        (it.start - segment.blockOffset).coerceIn(0, segment.text.length)
+    } ?: 0
+    val localEnd = spanHit?.let {
+        (it.end - segment.blockOffset).coerceIn(0, segment.text.length)
+    } ?: 0
+    val hasRange = spanHit != null && localEnd > localStart
+    val flashing = hasRange || (flashSpans.isEmpty() && flashAnchor != null && segment.anchor == flashAnchor)
     val glow = remember { Animatable(0f) }
     LaunchedEffect(flashing, flashNonce) {
         if (flashing) {
@@ -1536,6 +1690,15 @@ private fun SegmentView(
     } else {
         Color(0xFFD58B22).copy(alpha = 0.85f * glow.value)
     }
+    val baseText = inlineMarkdown(segment.text)
+    val contentText = if (hasRange && glow.value > 0.01f) {
+        buildAnnotatedString {
+            append(baseText)
+            addStyle(SpanStyle(background = highlight), localStart, localEnd)
+        }
+    } else {
+        baseText
+    }
     val highlightModifier = Modifier.drawBehind {
         if (glow.value > 0.01f) {
             val expandX = 5.dp.toPx()
@@ -1555,12 +1718,13 @@ private fun SegmentView(
             )
         }
     }
+    val blockHighlightModifier = if (hasRange) Modifier else highlightModifier
 
     Box(Modifier.fillMaxWidth().padding(top = gap)) {
         when (segment.kind) {
             SegmentKind.BULLET, SegmentKind.ORDERED -> {
                 Row(
-                    modifier = Modifier.fillMaxWidth().then(highlightModifier),
+                    modifier = Modifier.fillMaxWidth().then(blockHighlightModifier),
                     verticalAlignment = Alignment.Top
                 ) {
                     BasicText(
@@ -1569,7 +1733,7 @@ private fun SegmentView(
                         style = markerStyle
                     )
                     BasicText(
-                        text = inlineMarkdown(segment.text),
+                        text = contentText,
                         modifier = Modifier.weight(1f),
                         style = style
                     )
@@ -1581,7 +1745,7 @@ private fun SegmentView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(IntrinsicSize.Min)
-                        .then(highlightModifier)
+                        .then(blockHighlightModifier)
                 ) {
                     Box(
                         modifier = Modifier
@@ -1592,7 +1756,7 @@ private fun SegmentView(
                     )
                     Spacer(Modifier.width(11.dp))
                     BasicText(
-                        text = inlineMarkdown(segment.text),
+                        text = contentText,
                         modifier = Modifier.weight(1f),
                         style = style
                     )
@@ -1601,8 +1765,8 @@ private fun SegmentView(
 
             else -> {
                 BasicText(
-                    text = inlineMarkdown(segment.text),
-                    modifier = Modifier.fillMaxWidth().then(highlightModifier),
+                    text = contentText,
+                    modifier = Modifier.fillMaxWidth().then(blockHighlightModifier),
                     style = style
                 )
             }
@@ -1616,6 +1780,7 @@ private fun ReaderIconButton(
     description: String,
     onClick: () -> Unit
 ) {
+    val haptics = rememberHaptics()
     Box(
         modifier = Modifier
             .size(42.dp)
@@ -1623,7 +1788,10 @@ private fun ReaderIconButton(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onClick
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -1642,6 +1810,7 @@ private fun ChapterButton(
     enabled: Boolean,
     onClick: () -> Unit
 ) {
+    val haptics = rememberHaptics()
     BasicText(
         text = label,
         modifier = Modifier
@@ -1650,7 +1819,10 @@ private fun ChapterButton(
                 enabled = enabled,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onClick
+                onClick = {
+                    haptics.snap()
+                    onClick()
+                }
             )
             .padding(horizontal = 6.dp, vertical = 8.dp),
         style = TextStyle(
@@ -1670,6 +1842,7 @@ private fun ReaderSlider(
     activeColor: Color = Color.White
 ) {
     var dragValue by remember { mutableStateOf<Float?>(null) }
+    val haptics = rememberHaptics()
     val shown = (dragValue ?: progress).coerceIn(0f, 1f)
     Box(
         modifier = modifier
@@ -1677,6 +1850,7 @@ private fun ReaderSlider(
             .pointerInput(Unit) {
                 detectTapGestures { offset ->
                     val w = size.width.toFloat().coerceAtLeast(1f)
+                    haptics.tick()
                     onSeek((offset.x / w).coerceIn(0f, 1f))
                 }
             }
@@ -1692,7 +1866,10 @@ private fun ReaderSlider(
                         change.consume()
                     },
                     onDragEnd = {
-                        dragValue?.let(onSeek)
+                        dragValue?.let {
+                            haptics.tick()
+                            onSeek(it)
+                        }
                         dragValue = null
                     },
                     onDragCancel = { dragValue = null }
@@ -1735,6 +1912,7 @@ private fun RowScope.ReaderToolItem(
     active: Boolean,
     onClick: () -> Unit
 ) {
+    val haptics = rememberHaptics()
     Column(
         modifier = Modifier
             .weight(1f)
@@ -1742,7 +1920,10 @@ private fun RowScope.ReaderToolItem(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onClick
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -1773,6 +1954,7 @@ private fun RowScope.ReaderToolTextItem(
     active: Boolean,
     onClick: () -> Unit
 ) {
+    val haptics = rememberHaptics()
     Column(
         modifier = Modifier
             .weight(1f)
@@ -1780,7 +1962,10 @@ private fun RowScope.ReaderToolTextItem(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onClick
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -1812,7 +1997,8 @@ private fun TocDrawer(
     currentBlockIndex: Int,
     pageForBlock: (Int) -> Int?,
     theme: PaperTheme,
-    onSelectBlock: (Int) -> Unit
+    onSelectBlock: (Int) -> Unit,
+    onDismiss: () -> Unit
 ) {
     val entries = toc ?: emptyList()
     val surface = if (theme.isDark) Color(0xFF1A1B1F) else Color(0xFFF7F2E7)
@@ -1820,14 +2006,60 @@ private fun TocDrawer(
     val muted = if (theme.isDark) Color(0xFF8B877E) else Color(0xFF877966)
     val accent = if (theme.isDark) Color(0xFFE0A760) else Color(0xFFBE7630)
     val activeIndex = entries.indexOfLast { it.blockIndex <= currentBlockIndex }
+    val haptics = rememberHaptics()
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = (activeIndex - 2).coerceAtLeast(0)
     )
 
+    val drawerWidth = minOf(LocalConfiguration.current.screenWidthDp.dp * 0.88f, 420.dp)
+    val densityScope = LocalDensity.current
+    val drawerWidthPx = with(densityScope) { drawerWidth.toPx() }
+    val scope = rememberCoroutineScope()
+    var dragX by remember { mutableFloatStateOf(0f) }
+    var animJob by remember { mutableStateOf<Job?>(null) }
+    val velocityTracker = remember { VelocityTracker() }
+    val dismissThreshold = drawerWidthPx * 0.26f
+    fun settleDrawer(target: Float, durationMs: Int, onDone: () -> Unit = {}) {
+        animJob?.cancel()
+        animJob = scope.launch {
+            val start = dragX
+            if (start != target) {
+                animate(
+                    initialValue = start,
+                    targetValue = target,
+                    animationSpec = tween(durationMs, easing = FastOutSlowInEasing)
+                ) { value, _ -> dragX = value }
+            }
+            onDone()
+        }
+    }
     Column(
         modifier = Modifier
+            .offset { IntOffset(dragX.roundToInt(), 0) }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        animJob?.cancel()
+                        velocityTracker.resetTracking()
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        dragX = (dragX + dragAmount).coerceIn(-drawerWidthPx, 0f)
+                    },
+                    onDragEnd = {
+                        val vx = velocityTracker.calculateVelocity().x
+                        if (dragX < -dismissThreshold || vx < -700f) {
+                            settleDrawer(-drawerWidthPx, 130) { onDismiss() }
+                        } else {
+                            settleDrawer(0f, 180)
+                        }
+                    },
+                    onDragCancel = { settleDrawer(0f, 180) }
+                )
+            }
             .fillMaxHeight()
-            .fillMaxWidth(0.88f)
+            .width(drawerWidth)
             .background(surface)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -1896,7 +2128,10 @@ private fun TocDrawer(
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                                onClick = { onSelectBlock(entry.blockIndex) }
+                                onClick = {
+                                    haptics.snap()
+                                    onSelectBlock(entry.blockIndex)
+                                }
                             )
                             .padding(
                                 start = indent.dp,
@@ -1964,6 +2199,7 @@ private fun FontSheet(
     val compact = prefs.lineSpacing < 1.6f
     val standard = prefs.lineSpacing >= 1.6f && prefs.lineSpacing < 1.85f
     val loose = prefs.lineSpacing >= 1.85f
+    val haptics = rememberHaptics()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2047,6 +2283,7 @@ private fun FontSheet(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClick = {
+                                    haptics.tap()
                                     val update = if (item.id == "night") {
                                         prefs.copy(themeId = "night")
                                     } else {
@@ -2079,6 +2316,7 @@ private fun MoreSheet(
     onUpdate: (ReaderPrefs) -> Unit,
     onOpenFont: () -> Unit
 ) {
+    val haptics = rememberHaptics()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2170,7 +2408,10 @@ private fun MoreSheet(
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                                onClick = { onUpdate(prefs.copy(pageTurnId = style.id)) }
+                                onClick = {
+                                    haptics.tap()
+                                    onUpdate(prefs.copy(pageTurnId = style.id))
+                                }
                             )
                             .padding(horizontal = 11.dp, vertical = 6.dp)
                     ) {
@@ -2218,7 +2459,10 @@ private fun MoreSheet(
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = onOpenFont
+                    onClick = {
+                        haptics.tap()
+                        onOpenFont()
+                    }
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -2275,6 +2519,7 @@ private fun RowScope.SheetPill(
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
+    val haptics = rememberHaptics()
     Box(
         modifier = modifier
             .height(36.dp)
@@ -2291,7 +2536,10 @@ private fun RowScope.SheetPill(
                 enabled = enabled,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onClick
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
             ),
         contentAlignment = Alignment.Center
     ) {

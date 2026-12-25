@@ -177,6 +177,7 @@ fun WaitingView(
         )
         Spacer(Modifier.height(26.dp))
         val interaction = remember { MutableInteractionSource() }
+        val haptics = rememberHaptics()
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(14.dp))
@@ -184,7 +185,10 @@ fun WaitingView(
                 .clickable(
                     interactionSource = interaction,
                     indication = null,
-                    onClick = onStartNow
+                    onClick = {
+                        haptics.confirm()
+                        onStartNow()
+                    }
                 )
                 .padding(horizontal = 30.dp, vertical = 13.dp),
             contentAlignment = Alignment.Center

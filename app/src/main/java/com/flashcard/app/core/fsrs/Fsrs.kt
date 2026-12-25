@@ -23,7 +23,7 @@ data class MemoryState(
 /** FSRS-6 参数 */
 class FsrsParams(
     val weights: DoubleArray = DEFAULT_WEIGHTS.copyOf(),
-    val desiredRetention: Double = 0.9,
+    var desiredRetention: Double = 0.9,
     val maximumIntervalDays: Int = 36500,
     val enableShortTerm: Boolean = true
 ) {

@@ -1,10 +1,93 @@
 package com.flashcard.app.model
 
 import android.content.Context
+import com.flashcard.app.core.content.ContentStore
 import com.flashcard.app.core.db.AppDatabase
 import com.flashcard.app.core.db.FlashcardDao
+import org.json.JSONArray
 import org.json.JSONObject
 
+data class CardLink(
+    val to: String,
+    val label: String
+)
+
+fun parseCardLinks(json: String): List<CardLink> {
+    return try {
+        val array = JSONArray(json)
+        List(array.length()) { index ->
+            val obj = array.optJSONObject(index) ?: JSONObject()
+            CardLink(
+                to = obj.optString("to"),
+                label = obj.optString("label").ifEmpty { obj.optString("to") }
+            )
+        }.filter { it.to.isNotEmpty() }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+data class ClozeSpan(
+    val start: Int,
+    val end: Int,
+    val answer: String,
+    val hint: String = "",
+    val type: String = ""
+)
+
+@androidx.compose.runtime.Immutable
+data class ClozeBlock(
+    val id: String,
+    val label: String,
+    val text: String,
+    val clozes: List<ClozeSpan>
+)
+
+private val clozeBlockCache = HashMap<String, List<ClozeBlock>>()
+
+/** 卡片进出轮转窗口时复用已解析的挖空数据，避免反复解析 JSON */
+fun cachedClozeBlocks(json: String): List<ClozeBlock> {
+    if (json.isEmpty() || json == "[]") return emptyList()
+    return clozeBlockCache.getOrPut(json) { parseClozeBlocks(json) }
+}
+
+fun parseClozeBlocks(json: String): List<ClozeBlock> {
+    return try {
+        val array = JSONArray(json)
+        List(array.length()) { index ->
+            val obj = array.optJSONObject(index) ?: return@List null
+            val text = obj.optString("text")
+            val clozesArray = obj.optJSONArray("clozes")
+            val clozes = if (clozesArray != null) {
+                List(clozesArray.length()) { i ->
+                    val c = clozesArray.optJSONObject(i) ?: return@List null
+                    val start = c.optInt("start", -1)
+                    val end = c.optInt("end", -1)
+                    if (start < 0 || end > text.length || start >= end) return@List null
+                    ClozeSpan(
+                        start = start,
+                        end = end,
+                        answer = c.optString("answer", text.substring(start, end)),
+                        hint = c.optString("hint"),
+                        type = c.optString("type")
+                    )
+                }.filterNotNull().sortedBy { it.start }
+            } else {
+                emptyList()
+            }
+            ClozeBlock(
+                id = obj.optString("id"),
+                label = obj.optString("label"),
+                text = text,
+                clozes = clozes
+            )
+        }.filterNotNull().filter { it.text.isNotEmpty() }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+@androidx.compose.runtime.Immutable
 data class Card(
     val id: String,
     val title: String,
@@ -17,39 +100,16 @@ data class Card(
     val source: String,
     val bookId: String = "",
     val deckId: String = "",
-    val linksJson: String = "[]"
-)
+    val linksJson: String = "[]",
+    val clozeJson: String = "[]"
+) {
+    fun clozeBlocks(): List<ClozeBlock> = parseClozeBlocks(clozeJson)
+}
 
 object CardsRepository {
-    /** 从 assets/cards.json 解析卡片，同步进 SQLite 后返回数据库中的卡片 */
+    /** 通过内容层（本地内容或 APK 内置资产）写入卡片表，返回数据库中的卡片 */
     fun load(context: Context): List<Card> {
-        val text = context.assets
-            .open("cards.json")
-            .bufferedReader(Charsets.UTF_8)
-            .use { it.readText() }
-        val root = JSONObject(text)
-        val deckId = root.optString("deck")
-        val bookId = root.optString("bookId", "methodology")
-        val array = root.getJSONArray("cards")
-        val parsed = List(array.length()) { index ->
-            val obj = array.getJSONObject(index)
-            Card(
-                id = obj.optString("id"),
-                title = obj.optString("title"),
-                content = obj.optString("content"),
-                prompt = obj.optString("prompt"),
-                analysis = obj.optString("analysis").ifEmpty { obj.optString("content") },
-                kind = obj.optString("kind", "概念"),
-                chapter = obj.optString("chapter"),
-                page = obj.optString("page"),
-                source = obj.optString("source"),
-                bookId = obj.optString("bookId", bookId),
-                deckId = deckId,
-                linksJson = obj.optJSONArray("links")?.toString() ?: "[]"
-            )
-        }
-        val dao = FlashcardDao(AppDatabase.get(context))
-        dao.syncCards(parsed, System.currentTimeMillis())
-        return dao.loadCards()
+        ContentStore.get(context).ensureSeeded()
+        return FlashcardDao(AppDatabase.get(context)).loadCards()
     }
 }

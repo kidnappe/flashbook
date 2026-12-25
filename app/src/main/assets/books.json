@@ -27,7 +27,7 @@
       "format": "MD"
     },
     {
-      "id": "political_economy",
+      "id": "marx_political_economy",
       "title": "马克思主义政治经济学概论",
       "subtitle": "第二版",
       "author": "马克思主义政治经济学概论编写组",
@@ -50,6 +50,19 @@
       "coverStart": "#4B90B8",
       "coverEnd": "#1F4E70",
       "coverText": "#E9F6FF",
+      "format": "MD"
+    },
+    {
+      "id": "sociology",
+      "title": "社会学概论",
+      "subtitle": "第二版",
+      "author": "《社会学概论》编写组",
+      "asset": "books/sociology.md",
+      "pages": 444,
+      "pageOffset": 16,
+      "coverStart": "#5E8B6E",
+      "coverEnd": "#2F5843",
+      "coverText": "#EAF7EE",
       "format": "MD"
     }
   ]
