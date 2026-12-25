@@ -3,6 +3,8 @@ package com.flashcard.app.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -37,6 +39,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -59,6 +62,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -72,8 +76,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.flashcard.app.R
+import com.flashcard.app.core.sync.SyncIndicator
 import com.flashcard.app.model.Book
+import com.flashcard.app.model.Card
+import com.flashcard.app.model.ExamScheduleStore
 import com.flashcard.app.model.ReadingStore
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
@@ -92,6 +101,37 @@ enum class ShelfOpenMode(val id: String) {
 
 private fun hexColor(value: String): Color =
     Color(("FF" + value.removePrefix("#")).toLong(16))
+
+/**
+ * 上半部分书架排列：最近打开的书放在中间，其余已打开的书按打开先后
+ * 交替排到左右两侧；未打开的书排在已打开的书之后。
+ */
+private fun arrangeShelfBooks(books: List<Book>, openHistory: List<String>): List<Book> {
+    if (books.size <= 2) return books
+    val byId = books.associateBy { it.id }
+    val ordered = buildList {
+        for (id in openHistory) byId[id]?.let { add(it) }
+        for (book in books) if (book.id !in openHistory) add(book)
+    }
+    val n = ordered.size
+    val center = (n - 1) / 2
+    val slots = arrayOfNulls<Book>(n)
+    slots[center] = ordered[0]
+    var right = center + 1
+    var left = center - 1
+    var toRight = true
+    for (i in 1 until n) {
+        if (toRight && right < n) {
+            slots[right++] = ordered[i]
+        } else if (left >= 0) {
+            slots[left--] = ordered[i]
+        } else if (right < n) {
+            slots[right++] = ordered[i]
+        }
+        toRight = !toRight
+    }
+    return slots.filterNotNull()
+}
 
 @Composable
 fun BookCover(
@@ -204,20 +244,35 @@ fun BookshelfCarousel(
 ) {
     if (books.isEmpty()) return
     val count = books.size
+    val booksKey = books.map { it.id }
     val densityScope = LocalDensity.current
     val density = densityScope.density
+    val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
-    val position = remember { Animatable(selectedIndex.coerceIn(0, count - 1).toFloat()) }
-    var dragSlides by remember { mutableFloatStateOf(0f) }
+    // 书本重排（如最近打开的书移至居中）时，轮转位置与新排列在同一帧对齐，避免跳变
+    val position = remember(booksKey) {
+        Animatable(selectedIndex.coerceIn(0, count - 1).toFloat())
+    }
+    var dragSlides by remember(booksKey) { mutableFloatStateOf(0f) }
     val entrance = remember { Animatable(0f) }
     val latestSelect by rememberUpdatedState(onSelect)
     val latestOpen by rememberUpdatedState(onOpen)
     val latestPosition = position
+    var snapJob by remember { mutableStateOf<Job?>(null) }
+    var snapTarget by remember { mutableStateOf<Int?>(null) }
+    val snapSpec = remember { spring<Float>(dampingRatio = 0.82f, stiffness = 320f) }
 
-    LaunchedEffect(books.map { it.id }) {
-        val target = selectedIndex.coerceIn(0, count - 1).toFloat()
+    LaunchedEffect(booksKey, selectedIndex) {
+        val target = selectedIndex.coerceIn(0, count - 1)
+        // 手势松手/点击侧边书后的吸附已在进行中，无需重复启动
+        if (snapTarget == target) return@LaunchedEffect
+        if (position.targetValue.roundToInt() == target && dragSlides == 0f) return@LaunchedEffect
+        snapJob?.cancel()
         dragSlides = 0f
-        position.snapTo(target)
+        snapJob = scope.launch {
+            position.animateTo(target.toFloat(), snapSpec)
+            snapTarget = null
+        }
     }
     LaunchedEffect(Unit) {
         entrance.animateTo(1f, tween(720, easing = FastOutSlowInEasing))
@@ -333,13 +388,18 @@ fun BookshelfCarousel(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(books.map { it.id }, count, pitchPx) {
+                .pointerInput(booksKey, count, pitchPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val tracker = VelocityTracker()
                         tracker.addPosition(down.uptimeMillis, down.position)
                         var totalX = 0f
+                        var totalY = 0f
                         var dragging = false
+                        var verticalLock = false
+                        var dragOrigin = 0f
+                        var boundaryHit = false
+                        var lastCenter = latestPosition.value.roundToInt().coerceIn(0, count - 1)
                         var last = down
                         val slop = viewConfiguration.touchSlop
                         while (true) {
@@ -349,10 +409,37 @@ fun BookshelfCarousel(
                             if (!change.pressed) break
                             val delta = change.positionChange()
                             totalX += delta.x
+                            totalY += delta.y
                             tracker.addPosition(change.uptimeMillis, change.position)
-                            if (!dragging && abs(totalX) > slop) dragging = true
+                            if (!dragging && !verticalLock && (abs(totalX) > slop || abs(totalY) > slop)) {
+                                if (abs(totalX) > abs(totalY) * 1.15f) {
+                                    dragging = true
+                                    // 接管正在进行的吸附动画：冻结当前视觉位置作为拖拽起点
+                                    snapJob?.cancel()
+                                    snapTarget = null
+                                    dragOrigin = latestPosition.value + dragSlides
+                                } else {
+                                    // 纵向滑动交给页面滚动，不参与书籍轮换
+                                    verticalLock = true
+                                }
+                            }
+                            if (verticalLock) break
                             if (dragging) {
-                                dragSlides = (-totalX / pitchPx)
+                                dragSlides = dragOrigin - latestPosition.value - totalX / pitchPx
+                                val rawPos = latestPosition.value + dragSlides
+                                if ((rawPos < -0.18f || rawPos > count - 1 + 0.18f) && !boundaryHit) {
+                                    boundaryHit = true
+                                    haptics.reject()
+                                } else if (rawPos >= 0f && rawPos <= count - 1) {
+                                    boundaryHit = false
+                                }
+                                val center = rawPos
+                                    .roundToInt()
+                                    .coerceIn(0, count - 1)
+                                if (center != lastCenter) {
+                                    haptics.tick()
+                                    lastCenter = center
+                                }
                                 change.consume()
                             }
                         }
@@ -360,34 +447,60 @@ fun BookshelfCarousel(
                         if (dragging) {
                             val velocity = tracker.calculateVelocity().x
                             val base = latestPosition.value
-                            val candidate = base - totalX / pitchPx
+                            val candidate = base + dragSlides
                             val fling = if (abs(velocity) > 520f) -(velocity / pitchPx) * 0.32f else 0f
                             val target = (candidate + fling).roundToInt().coerceIn(0, count - 1)
-                            val start = (base + dragSlides).coerceIn(0f, (count - 1).toFloat())
-                            dragSlides = 0f
-                            latestSelect(target)
-                            scope.launch {
-                                latestPosition.snapTo(start)
-                                latestPosition.animateTo(
-                                    target.toFloat(),
-                                    spring(dampingRatio = 0.82f, stiffness = 320f)
-                                )
+                            if (target != base.roundToInt().coerceIn(0, count - 1)) {
+                                haptics.snap()
                             }
-                        } else {
+                            snapTarget = target
+                            latestSelect(target)
+                            snapJob?.cancel()
+                            // position 与 dragSlides 用同一弹簧同步收敛，避免松手瞬间跳变
+                            snapJob = scope.launch {
+                                coroutineScope {
+                                    launch {
+                                        latestPosition.animateTo(target.toFloat(), snapSpec)
+                                    }
+                                    launch {
+                                        animate(
+                                            initialValue = dragSlides,
+                                            targetValue = 0f,
+                                            animationSpec = snapSpec
+                                        ) { value, _ -> dragSlides = value }
+                                    }
+                                }
+                                dragSlides = 0f
+                                snapTarget = null
+                            }
+                        } else if (!verticalLock) {
                             val centerX = widthPx / 2f
                             val current = latestPosition.value.roundToInt().coerceIn(0, count - 1)
                             val hit = (latestPosition.value + (last.position.x - centerX) / pitchPx)
                                 .roundToInt()
                                 .coerceIn(0, count - 1)
-                            if (hit == current) {
-                                latestOpen(books[hit])
-                            } else {
+                            // 点击任意书籍先进入卡片页/阅读页，再执行轮换动画
+                            haptics.confirm()
+                            latestOpen(books[hit])
+                            if (hit != current) {
+                                snapTarget = hit
                                 latestSelect(hit)
-                                scope.launch {
-                                    latestPosition.animateTo(
-                                        hit.toFloat(),
-                                        spring(dampingRatio = 0.82f, stiffness = 320f)
-                                    )
+                                snapJob?.cancel()
+                                snapJob = scope.launch {
+                                    coroutineScope {
+                                        launch {
+                                            latestPosition.animateTo(hit.toFloat(), snapSpec)
+                                        }
+                                        launch {
+                                            animate(
+                                                initialValue = dragSlides,
+                                                targetValue = 0f,
+                                                animationSpec = snapSpec
+                                            ) { value, _ -> dragSlides = value }
+                                        }
+                                    }
+                                    dragSlides = 0f
+                                    snapTarget = null
                                 }
                             }
                         }
@@ -401,30 +514,69 @@ fun BookshelfCarousel(
 fun ShelfScreen(
     books: List<Book>,
     stats: StatsUi,
+    openHistory: List<String>,
     openMode: ShelfOpenMode,
+    readerOpen: Boolean,
     onToggleOpenMode: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenBook: (Book) -> Unit
+    onOpenSearch: () -> Unit,
+    onOpenBook: (Book) -> Unit,
+    bookmarkedCards: List<Card> = emptyList(),
+    onOpenFavorites: (String) -> Unit = {},
+    onManualSync: () -> Unit,
+    syncIndicator: SyncIndicator = SyncIndicator.NONE,
+    showSyncIndicator: Boolean = true,
+    syncing: Boolean = false
 ) {
-    var query by remember { mutableStateOf("") }
-    var searchOpen by remember { mutableStateOf(false) }
-    var selected by remember { mutableStateOf(minOf(1, books.size - 1).coerceAtLeast(0)) }
-    val filtered = remember(books, query) {
-        val q = query.trim()
-        if (q.isEmpty()) books else books.filter {
-            it.title.contains(q, ignoreCase = true) ||
-                it.author.contains(q, ignoreCase = true) ||
-                it.subtitle.contains(q, ignoreCase = true)
+    val context = LocalContext.current
+    // 阅读器加载/返回过程中保持原排列，返回后再把最近打开的书重排到居中位置，
+    // 避免打开瞬间书架在遮罩下重排跳动，也避免返回后居中错位。
+    var frozenHistory by remember { mutableStateOf(openHistory) }
+    LaunchedEffect(readerOpen, openHistory) {
+        if (!readerOpen) frozenHistory = openHistory
+    }
+    val effectiveHistory = if (readerOpen) frozenHistory else openHistory
+    val filtered = books
+    val carouselBooks = remember(filtered, effectiveHistory) {
+        arrangeShelfBooks(filtered, effectiveHistory)
+    }
+    val carouselIds = carouselBooks.map { it.id }
+    val recentIndexInAll = remember(books, effectiveHistory) {
+        val arranged = arrangeShelfBooks(books, effectiveHistory)
+        val recentId = effectiveHistory.firstOrNull()
+        arranged.indexOfFirst { it.id == recentId }.takeIf { it >= 0 }
+            ?: ((arranged.size - 1) / 2).coerceAtLeast(0)
+    }
+    val recentIndex = remember(carouselBooks, effectiveHistory) {
+        val recentId = effectiveHistory.firstOrNull()
+        carouselBooks.indexOfFirst { it.id == recentId }.takeIf { it >= 0 }
+            ?: ((carouselBooks.size - 1) / 2).coerceAtLeast(0)
+    }
+    // 排列变化（最近打开的书变化、筛选变化）时同步选中最近打开的书，保证其居中
+    var selected by remember(carouselIds) { mutableStateOf(recentIndex) }
+    val refreshAngle = remember { Animatable(0f) }
+    LaunchedEffect(syncing) {
+        if (syncing) {
+            refreshAngle.snapTo(0f)
+            while (true) {
+                refreshAngle.animateTo(360f, tween(700, easing = LinearEasing))
+                refreshAngle.snapTo(0f)
+            }
         }
     }
-    LaunchedEffect(filtered.map { it.id }) {
-        selected = selected.coerceIn(0, (filtered.size - 1).coerceAtLeast(0))
-    }
-    val refreshAngle = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
-    val context = LocalContext.current
+    val haptics = rememberHaptics()
+    val examRevision by ExamScheduleStore.revision.collectAsState()
+    var exams by remember(examRevision) { mutableStateOf(ExamScheduleStore.load(context)) }
+    var examEditorOpen by remember { mutableStateOf(false) }
     val progressMap = remember { ReadingStore.loadAll(context) }
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val gridColumns = when {
+        screenWidthDp >= 1000 -> 5
+        screenWidthDp >= 700 -> 4
+        else -> 3
+    }
 
     Column(
         modifier = Modifier
@@ -457,7 +609,10 @@ fun ShelfScreen(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = onToggleOpenMode
+                        onClick = {
+                            haptics.tap()
+                            onToggleOpenMode()
+                        }
                     ),
                 contentAlignment = Alignment.Center
             ) {
@@ -487,25 +642,43 @@ fun ShelfScreen(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {
-                            scope.launch {
-                                refreshAngle.animateTo(
-                                    refreshAngle.value + 360f,
-                                    tween(620, easing = FastOutSlowInEasing)
-                                )
+                            haptics.tap()
+                            if (!syncing) {
+                                scope.launch {
+                                    refreshAngle.animateTo(
+                                        refreshAngle.value + 360f,
+                                        tween(620, easing = FastOutSlowInEasing)
+                                    )
+                                }
                             }
-                            query = ""
-                            searchOpen = false
-                            selected = minOf(1, books.size - 1).coerceAtLeast(0)
+                            selected = recentIndexInAll
+                            onManualSync()
                         }
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_ip_refresh),
-                    contentDescription = "刷新书架",
+                    contentDescription = "手动同步",
                     tint = Ink,
                     modifier = Modifier.size(20.dp).rotate(refreshAngle.value)
                 )
+                if (showSyncIndicator && syncIndicator != SyncIndicator.NONE) {
+                    val dotColor = when (syncIndicator) {
+                        SyncIndicator.SAME_NETWORK_FAILED -> Color(0xFFE53935)
+                        SyncIndicator.DIFFERENT_NETWORK -> Color(0xFFFF9800)
+                        SyncIndicator.NONE -> Color.Transparent
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 3.dp, bottom = 3.dp)
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                            .border(1.5.dp, AppBg, CircleShape)
+                    )
+                }
             }
             Spacer(Modifier.weight(1f))
             Box(
@@ -516,75 +689,53 @@ fun ShelfScreen(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {
-                            searchOpen = !searchOpen
-                            if (!searchOpen) query = ""
+                            haptics.tap()
+                            onOpenSettings()
+                        }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_ip_setting),
+                    contentDescription = "打开设置",
+                    tint = Ink,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(Modifier.width(2.dp))
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {
+                            haptics.tap()
+                            onOpenSearch()
                         }
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_ip_search),
-                    contentDescription = "搜索书籍",
+                    contentDescription = "搜索书籍、卡片与字段",
                     tint = Ink,
                     modifier = Modifier.size(20.dp)
                 )
             }
         }
 
-        AnimatedVisibility(visible = searchOpen) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 18.dp, end = 18.dp, bottom = 10.dp)
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White)
-                    .border(1.dp, Line, RoundedCornerShape(14.dp))
-                    .padding(horizontal = 12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_ip_search),
-                        contentDescription = null,
-                        tint = Muted,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    BasicTextField(
-                        value = query,
-                        onValueChange = {
-                            query = it
-                            selected = 0
-                        },
-                        singleLine = true,
-                        textStyle = TextStyle(fontFamily = AppFont, fontSize = 14.5.sp, color = Ink),
-                        cursorBrush = SolidColor(Blue),
-                        modifier = Modifier.weight(1f),
-                        decorationBox = { inner ->
-                            Box(contentAlignment = Alignment.CenterStart) {
-                                if (query.isEmpty()) {
-                                    BasicText(
-                                        text = "搜索书名 / 作者",
-                                        style = TextStyle(fontFamily = AppFont, fontSize = 14.5.sp, color = Muted)
-                                    )
-                                }
-                                inner()
-                            }
-                        }
-                    )
-                }
-            }
-        }
-
-        StudyProgressCard(
+        StudyWidgetStack(
             stats = stats,
-            onOpenSettings = onOpenSettings
+            exams = exams,
+            bookmarkedCards = bookmarkedCards,
+            selectedBook = carouselBooks.getOrNull(selected),
+            onEditExams = { examEditorOpen = true },
+            onOpenFavorites = onOpenFavorites
         )
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
         if (filtered.isEmpty()) {
             Box(
@@ -598,7 +749,7 @@ fun ShelfScreen(
             }
         } else {
             BookshelfCarousel(
-                books = filtered,
+                books = carouselBooks,
                 selectedIndex = selected,
                 onSelect = { selected = it },
                 onOpen = onOpenBook,
@@ -611,8 +762,8 @@ fun ShelfScreen(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                repeat(filtered.size) { index ->
-                    val active = index == selected.coerceIn(0, filtered.size - 1)
+                repeat(carouselBooks.size) { index ->
+                    val active = index == selected.coerceIn(0, carouselBooks.size - 1)
                     Box(
                         modifier = Modifier
                             .padding(horizontal = 3.dp)
@@ -632,7 +783,7 @@ fun ShelfScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
         ) {
-            filtered.chunked(3).forEach { rowBooks ->
+            filtered.chunked(gridColumns).forEach { rowBooks ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -650,10 +801,13 @@ fun ShelfScreen(
                             book = book,
                             percent = percent,
                             modifier = Modifier.weight(1f),
-                            onClick = { onOpenBook(book) }
+                            onClick = {
+                                haptics.confirm()
+                                onOpenBook(book)
+                            }
                         )
                     }
-                    repeat(3 - rowBooks.size) {
+                    repeat(gridColumns - rowBooks.size) {
                         Spacer(Modifier.weight(1f))
                     }
                 }
@@ -661,61 +815,16 @@ fun ShelfScreen(
         }
         Spacer(Modifier.height(8.dp).navigationBarsPadding())
     }
-}
 
-@Composable
-private fun StudyProgressCard(
-    stats: StatsUi,
-    onOpenSettings: () -> Unit
-) {
-    val shape = RoundedCornerShape(24.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 18.dp)
-            .shadow(
-                elevation = 10.dp,
-                shape = shape,
-                ambientColor = Color(0x240F172A),
-                spotColor = Color(0x240F172A)
-            )
-            .clip(shape)
-            .background(Color.White)
-            .padding(start = 18.dp, end = 14.dp, top = 15.dp, bottom = 15.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        StudyProgressContent(
-            stats = stats,
-            modifier = Modifier.weight(1f)
+    if (examEditorOpen) {
+        ExamScheduleEditorDialog(
+            entries = exams,
+            onChange = { updated ->
+                exams = updated
+                ExamScheduleStore.save(context, updated)
+            },
+            onDismiss = { examEditorOpen = false }
         )
-        Spacer(Modifier.width(10.dp))
-        val interaction = remember { MutableInteractionSource() }
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .clickable(
-                    interactionSource = interaction,
-                    indication = null,
-                    onClick = onOpenSettings
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFFF2F6FF)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_ip_setting),
-                    contentDescription = "打开设置",
-                    tint = BlueDeep,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
     }
 }
 
