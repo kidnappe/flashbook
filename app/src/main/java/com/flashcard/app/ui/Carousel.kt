@@ -2,40 +2,64 @@ package com.flashcard.app.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.flashcard.app.model.Card
+import com.flashcard.app.model.KnowledgeGraph
+import com.flashcard.app.model.KnowledgeNode
+import com.flashcard.app.model.TextSpan
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.max
+import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -53,17 +77,21 @@ private data class SlotPose(
     val visible: Boolean = true
 )
 
-private val ScatterX = floatArrayOf(-82f, 84f, -78f, 80f, 0f)
-private val ScatterY = floatArrayOf(-66f, -76f, 66f, 72f, -96f)
-private val ScatterRot = floatArrayOf(-18f, 15f, 13f, -14f, 4f)
-private val ScatterScale = floatArrayOf(0.84f, 0.82f, 0.80f, 0.80f, 0.78f)
-
 private fun circularOffset(index: Int, position: Float, count: Int): Float {
     var d = (index - position) % count
     if (d > count / 2f) d -= count
     if (d < -count / 2f) d += count
     return d
 }
+
+private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+    if (edge0 == edge1) return if (x < edge0) 0f else 1f
+    val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+private fun sinF(x: Float): Float = sin(x.toDouble()).toFloat()
+private fun cosF(x: Float): Float = cos(x.toDouble()).toFloat()
 
 private fun poseFor(
     mode: CarouselMode,
@@ -74,121 +102,110 @@ private fun poseFor(
     frac: Float
 ): SlotPose {
     val a = abs(d)
+    val pi = PI.toFloat()
     return when (mode) {
         CarouselMode.COVERFLOW -> {
-            if (a > 2.35f) return SlotPose(visible = false)
-            val alpha = if (a <= 0.28f) 1f else max(0.08f, 1f - (a - 0.28f) * 0.62f)
-            val blur = if (a <= 0.28f) 0f else min(5.4f, (a - 0.28f) * 5.4f)
+            if (a >= 2.35f) return SlotPose(visible = false)
+            val fade = smoothstep(0.28f, 2.35f, a)
             SlotPose(
                 x = d * cardW * 0.56f,
                 rotationY = -d * 24f,
                 scale = 1f - min(a, 2f) * 0.05f,
-                alpha = alpha,
-                blurDp = blur,
+                alpha = 1f - fade,
+                blurDp = fade * 5.4f,
                 zIndex = 200f - a * 10f
             )
         }
 
         CarouselMode.STACK -> {
-            if (a > 2.2f) return SlotPose(visible = false)
-            val fade = if (a > 1.6f) (1f - (a - 1.6f) / 0.6f).coerceIn(0f, 1f) else 1f
+            if (a >= 2.2f) return SlotPose(visible = false)
             SlotPose(
                 x = d * cardW * 0.36f,
-                y = a * 9f * density,
+                y = a * 8f * density,
                 rotationY = -d * 14f,
-                rotationZ = -d * 7f,
-                scale = 1f - min(a, 2f) * 0.065f,
-                alpha = fade,
-                zIndex = 200f - a * 10f
-            )
-        }
-
-        CarouselMode.SNAP -> {
-            if (a > 2.4f) return SlotPose(visible = false)
-            val fade = if (a > 1.7f) (1f - (a - 1.7f) / 0.7f).coerceIn(0f, 1f) else 1f
-            SlotPose(
-                x = d * (cardW + 12f * density),
-                alpha = fade,
+                rotationZ = -d * 6.5f,
+                scale = 1f - min(a, 2f) * 0.06f,
+                alpha = 1f - smoothstep(1.45f, 2.2f, a),
                 zIndex = 200f - a * 10f
             )
         }
 
         CarouselMode.FAN -> {
-            if (a > 1.35f) return SlotPose(visible = false)
-            val fade = if (a > 1.12f) (1f - (a - 1.12f) / 0.23f).coerceIn(0f, 1f) else 1f
+            if (a >= 1.45f) return SlotPose(visible = false)
+            val lift = (1f - smoothstep(0f, 0.35f, a)) * 10f * density
             SlotPose(
-                x = d * 64f * density,
-                y = a * 12f * density + if (a < 0.05f) -10f * density else 0f,
-                rotationZ = d * 10f,
-                scale = 1f - a * 0.05f,
-                alpha = fade,
-                zIndex = 200f - a
+                x = d * 68f * density,
+                y = a * 14f * density - lift,
+                rotationZ = d * 9f,
+                scale = 1f - a * 0.04f,
+                alpha = 1f - smoothstep(1.0f, 1.45f, a),
+                zIndex = 200f - a * 10f
             )
         }
 
         CarouselMode.WHEEL -> {
-            if (a > 2.3f) return SlotPose(visible = false)
+            if (a >= 2.3f) return SlotPose(visible = false)
             SlotPose(
                 y = d * cardH * 0.68f,
-                rotationX = d * 22f,
-                scale = 0.94f - min(a, 2.2f) * 0.13f,
-                alpha = max(0.12f, 1f - a * 0.36f),
+                rotationX = d * 20f,
+                scale = 1f - min(a, 2.3f) * 0.12f,
+                alpha = 1f - smoothstep(1.3f, 2.3f, a),
                 zIndex = 200f - a * 10f
             )
         }
 
         CarouselMode.CUBE -> {
-            if (a > 1.6f) return SlotPose(visible = false)
-            val fade = if (a > 1.1f) (1f - (a - 1.1f) / 0.5f).coerceIn(0f, 1f) else 1f
+            if (a >= 1.6f) return SlotPose(visible = false)
             SlotPose(
                 x = d * cardW * 0.5f,
                 rotationY = -d * 90f,
-                alpha = fade,
+                alpha = 1f - smoothstep(0.95f, 1.6f, a),
                 zIndex = 200f - a * 10f
             )
         }
 
         CarouselMode.PEEK -> {
-            if (a > 2.3f) return SlotPose(visible = false)
+            if (a >= 2.3f) return SlotPose(visible = false)
             SlotPose(
                 x = d * (cardW + 10f * density),
-                scale = 1f - min(a, 1.6f) * 0.07f,
-                alpha = max(0.35f, 1f - a * 0.18f),
+                scale = 1f - min(a, 1.8f) * 0.06f,
+                alpha = 1f - smoothstep(1.5f, 2.3f, a),
                 zIndex = 200f - a * 10f
             )
         }
 
         CarouselMode.SCATTER -> {
-            if (d < -0.65f || d > 4.55f) return SlotPose(visible = false)
+            if (d <= -0.75f || d >= 4.6f) return SlotPose(visible = false)
             val k = d.coerceAtLeast(0f)
-            val ki = k.roundToInt().coerceIn(0, 4)
-            val sign = if (ki % 2 == 0) -1f else 1f
-            val baseX = sign * ki * 2.4f * density
-            val baseY = ki * 6f * density
-            val baseRot = sign * ki * 2.2f
-            val baseScale = 1f - ki * 0.035f
-            val baseAlpha = if (ki >= 4) 0.72f else 1f
-            val scatter = sin((frac / 0.5f) * PI).toFloat().coerceIn(0f, 1f)
-            val alphaIn = if (d < 0f) (1f + d / 0.65f).coerceIn(0f, 1f) else 1f
+            val burst = sinF(pi * frac).coerceIn(0f, 1f).let { it * it }
+            val baseX = sinF(k * pi) * 4f * density
+            val baseY = k * 7f * density
+            val baseRot = sinF(k * pi) * 3f
+            val baseScale = 1f - k * 0.035f
+            val scatterX = sinF(k * 2.0f + 0.6f) * (36f + k * 5f) * density
+            val scatterY = cosF(k * 1.5f + 0.4f) * (26f + k * 4f) * density
+            val scatterRot = sinF(k * 1.7f + 0.8f) * 14f
+            val scatterScale = 0.90f - k * 0.01f
+            val alphaIn = if (d < 0f) (1f + d / 0.75f).coerceIn(0f, 1f) else 1f
+            val alphaOut = 1f - smoothstep(3.4f, 4.6f, k)
             SlotPose(
-                x = baseX + scatter * ScatterX[ki] * density,
-                y = baseY + scatter * ScatterY[ki] * density,
-                rotationZ = baseRot + scatter * ScatterRot[ki],
-                scale = baseScale + scatter * (ScatterScale[ki] - baseScale),
-                alpha = baseAlpha * alphaIn,
+                x = baseX + burst * scatterX,
+                y = baseY + burst * scatterY,
+                rotationZ = baseRot + burst * scatterRot,
+                scale = baseScale + burst * (scatterScale - baseScale),
+                alpha = alphaIn * alphaOut,
                 zIndex = 200f - k
             )
         }
 
         CarouselMode.BOUNCE -> {
-            if (d < -1.25f || d > 1.35f) return SlotPose(visible = false)
-            val fade = (1f - max(0f, a - 0.4f) * 1.2f).coerceIn(0f, 1f)
+            if (a >= 1.35f) return SlotPose(visible = false)
             SlotPose(
-                x = d * cardW * 1.5f,
-                y = d * 4f * density,
-                rotationZ = d * 12f,
-                scale = 1f - a * 0.06f,
-                alpha = fade,
+                x = d * cardW * 1.15f,
+                y = d * 3f * density,
+                rotationZ = d * 10f,
+                scale = 1f - a * 0.05f,
+                alpha = 1f - smoothstep(0.85f, 1.35f, a),
                 zIndex = 250f - a * 50f
             )
         }
@@ -233,26 +250,160 @@ private fun hitTest(
 fun CarouselStage(
     cards: List<Card>,
     position: Animatable<Float, AnimationVector1D>,
-    dragSlides: Float,
+    dragSlides: () -> Float,
     mode: CarouselMode,
     flippedIndex: Int?,
     mastered: Set<Int>,
+    onDragStart: () -> Unit,
     onDragSlides: (Float) -> Unit,
-    onSnap: (Int) -> Unit,
+    onSwipeEnd: (Int, Float) -> Unit,
     onTapCard: (Int) -> Unit,
     onSourceTap: (Int) -> Unit,
+    onConceptSourceTap: (String, String?, String?, List<TextSpan>) -> Unit,
+    knowledge: KnowledgeGraph,
+    onOpenNode: (KnowledgeNode) -> Unit,
+    onOpenMindMap: (() -> Unit)? = null,
+    gesturesEnabled: Boolean = true,
+    previewMode: Boolean = false,
+    longPressActionsEnabled: Boolean = true,
+    bookmarkedIds: Set<String> = emptySet(),
+    seenCounts: Map<String, Int> = emptyMap(),
+    onFlingCard: (String) -> Unit = {},
+    onDestroyCard: (String) -> Unit = {},
+    onBookmarkCard: (String) -> Unit = {},
+    cardSize: CardSizeLevel = CardSizeLevel.LARGE,
+    examOnly: Boolean = false,
+    clozeDefaultVisible: Boolean = false,
+    layersDefaultCollapsed: Boolean = true,
+    searchFlashCardId: String? = null,
+    searchFlashField: String? = null,
+    searchFlashToken: Long = 0L,
+    paperTint: Color? = null,
     modifier: Modifier = Modifier
 ) {
     val densityScale = LocalDensity.current.density
+    val haptics = rememberHaptics()
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val isTablet = configuration.smallestScreenWidthDp >= 600
+    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val flingScope = rememberCoroutineScope()
+    var flingCardId by remember { mutableStateOf<String?>(null) }
+    var flingDir by remember { mutableFloatStateOf(1f) }
+    val flingProgress = remember { Animatable(0f) }
+    var flingDragCardId by remember { mutableStateOf<String?>(null) }
+    var flingDragX by remember { mutableFloatStateOf(0f) }
+    var flingDragY by remember { mutableFloatStateOf(0f) }
+    var flingStartX by remember { mutableFloatStateOf(0f) }
+    var flingStartY by remember { mutableFloatStateOf(0f) }
+    var actionCardId by remember { mutableStateOf<String?>(null) }
+    var actionDragY by remember { mutableFloatStateOf(0f) }
+    var actionDragging by remember { mutableStateOf(false) }
+    var flingZoneDir by remember { mutableFloatStateOf(0f) }
+    var stageTopPx by remember { mutableFloatStateOf(0f) }
+    val latestDragStart by rememberUpdatedState(onDragStart)
     val latestDrag by rememberUpdatedState(onDragSlides)
-    val latestSnap by rememberUpdatedState(onSnap)
+    val latestSwipeEnd by rememberUpdatedState(onSwipeEnd)
+    val latestOpenMindMap = rememberUpdatedState(onOpenMindMap)
+    val mindMapCallback: (() -> Unit)? = remember(onOpenMindMap != null) {
+        if (onOpenMindMap != null) ({ latestOpenMindMap.value?.invoke() }) else null
+    }
     val latestTap by rememberUpdatedState(onTapCard)
+    val latestTapState = rememberUpdatedState(onTapCard)
     val latestSource by rememberUpdatedState(onSourceTap)
+    val latestConceptSource by rememberUpdatedState(onConceptSourceTap)
+    val latestOpenNode by rememberUpdatedState(onOpenNode)
     val latestMode by rememberUpdatedState(mode)
+    val latestFlingCard by rememberUpdatedState(onFlingCard)
+    val latestDestroyCard by rememberUpdatedState(onDestroyCard)
+    val latestBookmarkCard by rememberUpdatedState(onBookmarkCard)
+    val latestFlingCards by rememberUpdatedState(cards)
+    val flingEnabled = previewMode && longPressActionsEnabled
 
-    BoxWithConstraints(modifier = modifier.clipToBounds()) {
-        val cardW: Dp = minOf(maxWidth * 0.82f, 320.dp)
-        val cardH: Dp = (maxHeight - 10.dp).coerceIn(260.dp, 512.dp)
+    fun armFling(dir: Float): Boolean {
+        if (!flingEnabled || flingCardId != null || flingDragCardId != null || actionCardId != null) return false
+        val list = latestFlingCards
+        if (list.isEmpty()) return false
+        val idx = mod(position.value.roundToInt(), list.size)
+        val card = list.getOrNull(idx) ?: return false
+        flingZoneDir = dir
+        flingDragCardId = card.id
+        flingDragX = 0f
+        flingDragY = 0f
+        haptics.confirm()
+        return true
+    }
+
+    fun armAction(): Boolean {
+        if (!longPressActionsEnabled) return false
+        if (actionCardId != null || flingCardId != null || flingDragCardId != null) return false
+        val list = latestFlingCards
+        if (list.isEmpty()) return false
+        val idx = mod(position.value.roundToInt(), list.size)
+        val card = list.getOrNull(idx) ?: return false
+        actionCardId = card.id
+        actionDragY = 0f
+        actionDragging = true
+        haptics.confirm()
+        return true
+    }
+
+    fun startFlyOut(cardId: String, dir: Float, startX: Float, startY: Float) {
+        if (flingCardId != null) return
+        flingDir = if (dir >= 0f) 1f else -1f
+        flingStartX = startX
+        flingStartY = startY
+        flingCardId = cardId
+        flingScope.launch {
+            flingProgress.snapTo(0f)
+            flingProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 560,
+                    easing = CubicBezierEasing(0.3f, 0f, 0.78f, 0.62f)
+                )
+            )
+            latestFlingCard(cardId)
+            flingCardId = null
+            flingProgress.snapTo(0f)
+        }
+    }
+
+    fun cancelFlyOut() {
+        val cardId = flingDragCardId ?: return
+        val startX = flingDragX
+        val startY = flingDragY
+        flingScope.launch {
+            animate(
+                initialValue = 1f,
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 240)
+            ) { t, _ ->
+                flingDragX = startX * t
+                flingDragY = startY * t
+            }
+            if (flingDragCardId == cardId) {
+                flingDragCardId = null
+                flingDragX = 0f
+                flingDragY = 0f
+            }
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .clipToBounds()
+            .onGloballyPositioned { stageTopPx = it.positionInRoot().y }
+    ) {
+        val widthScale = when {
+            isTablet && !isLandscape -> 1.28f
+            isTablet && isLandscape -> 1.12f
+            else -> 1f
+        }
+        val heightScale = if (isTablet && !isLandscape) 1.18f else 1f
+        val cardW: Dp = minOf(maxWidth * cardSize.widthFraction, (cardSize.maxWidthDp * widthScale).dp)
+        val minCardH = minOf(260.dp, maxHeight)
+        val cardH: Dp = (maxHeight - cardSize.heightInsetDp.dp)
+            .coerceIn(minCardH, (cardSize.maxHeightDp * heightScale).dp)
         val compact = cardH < 470.dp
         val cardWpx = with(LocalDensity.current) { cardW.toPx() }
         val cardHpx = with(LocalDensity.current) { cardH.toPx() }
@@ -261,7 +412,7 @@ fun CarouselStage(
 
         val stepPx = when (mode) {
             CarouselMode.COVERFLOW -> cardWpx * 0.72f
-            CarouselMode.SNAP, CarouselMode.PEEK -> cardWpx + 12f * densityScale
+            CarouselMode.PEEK -> cardWpx + 12f * densityScale
             CarouselMode.STACK -> cardWpx * 0.62f
             CarouselMode.FAN -> 56f * densityScale
             CarouselMode.WHEEL -> cardHpx * 0.68f
@@ -270,77 +421,446 @@ fun CarouselStage(
             CarouselMode.BOUNCE -> cardWpx * 0.9f
         }
 
-        val displayPos = position.value + dragSlides
-        val frac = abs(displayPos - displayPos.roundToInt())
-        val base = displayPos.roundToInt()
         val count = cards.size
-
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0x1C2F6BFF),
-                        Color(0x0D2F6BFF),
-                        Color.Transparent
-                    ),
-                    center = Offset(size.width / 2f, size.height / 2f),
-                    radius = size.width * 0.72f
-                ),
-                radius = size.width * 0.66f,
-                center = Offset(size.width / 2f, size.height / 2f)
-            )
+        val base by remember(count) {
+            derivedStateOf { if (count > 0) position.value.roundToInt() else 0 }
         }
 
-        val slots = buildList {
-            // 队列张数少于 9 时同一张卡可能被多个 k 命中，按 idx 去重并保留偏移最小的一份
-            val seen = HashMap<Int, Triple<Int, Float, SlotPose>>()
-            for (k in -4..4) {
-                val idx = mod(base + k, count)
-                val d = circularOffset(idx, displayPos, count)
-                val pose = poseFor(mode, d, cardWpx, cardHpx, densityScale, frac)
-                if (pose.visible && pose.alpha > 0.01f) {
-                    val existing = seen[idx]
-                    if (existing == null || abs(d) < abs(existing.second)) {
-                        seen[idx] = Triple(idx, d, pose)
+        val openNodeCallback = remember {
+            { node: KnowledgeNode -> latestOpenNode(node) }
+        }
+        val sourceCallback = remember {
+            { bookId: String, anchor: String?, pageLabel: String?, spans: List<TextSpan> ->
+                latestConceptSource(bookId, anchor, pageLabel, spans)
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(mode, count, cardWpx, cardHpx, stepPx, stageWpx, stageHpx, stageTopPx, gesturesEnabled, previewMode, longPressActionsEnabled) {
+                    if (!gesturesEnabled) return@pointerInput
+                    val longPressMs = 420L
+                    val minUpPx = 56f * densityScale
+                    val actionDownReleasePx = 64f * densityScale
+                    var longPressJob: Job? = null
+                    fun cancelLongPress() {
+                        longPressJob?.cancel()
+                        longPressJob = null
+                    }
+                    fun startLongPress(action: () -> Unit) {
+                        cancelLongPress()
+                        longPressJob = flingScope.launch {
+                            delay(longPressMs)
+                            action()
+                        }
+                    }
+                    try {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val tracker = VelocityTracker()
+                            tracker.addPosition(down.uptimeMillis, down.position)
+                            var totalX = 0f
+                            var totalY = 0f
+                            var dragging = false
+                            var verticalLocked = false
+                            var lastTick = 0
+                            var gestureActive = true
+                            var movedBeforeArm = false
+                            var flingThresholdHit = false
+                            var actionUpHit = false
+                            var actionDownHit = false
+                            val slop = viewConfiguration.touchSlop
+                            val screenCenterLocalY = configuration.screenHeightDp * densityScale / 2f - stageTopPx
+
+                            // 长按启动区严格限制在当前居中卡片范围内：
+                            // 左下角 → 左抛；右下角 → 右抛；中间竖条 → 上划销毁 / 下滑收藏
+                            val cardLeft = stageWpx / 2f - cardWpx / 2f
+                            val cardTop = stageHpx / 2f - cardHpx / 2f
+                            val downX = down.position.x
+                            val downY = down.position.y
+                            val inCard = downX >= cardLeft && downX <= cardLeft + cardWpx &&
+                                downY >= cardTop && downY <= cardTop + cardHpx
+                            val relX = ((downX - cardLeft) / cardWpx).coerceIn(0f, 1f)
+                            val relY = ((downY - cardTop) / cardHpx).coerceIn(0f, 1f)
+                            val inLeftFlingZone = inCard && relX <= 0.30f && relY >= 0.60f
+                            val inRightFlingZone = inCard && relX >= 0.70f && relY >= 0.60f
+                            val inActionZone = inCard && relX in 0.30f..0.70f && relY >= 0.35f
+                            // 上划/左抛/右抛统一以屏幕水平中线为阈值；起点已在中线以上时退回最小上拖距离
+                            val upThresholdY = if (downY > screenCenterLocalY) {
+                                screenCenterLocalY
+                            } else {
+                                downY - minUpPx
+                            }
+
+                            if (longPressActionsEnabled) {
+                                if (inActionZone) {
+                                    startLongPress {
+                                        if (gestureActive &&
+                                            !movedBeforeArm &&
+                                            !dragging &&
+                                            !verticalLocked &&
+                                            flingCardId == null &&
+                                            flingDragCardId == null &&
+                                            actionCardId == null
+                                        ) {
+                                            armAction()
+                                        }
+                                    }
+                                } else if (flingEnabled && inLeftFlingZone) {
+                                    startLongPress {
+                                        if (gestureActive &&
+                                            !movedBeforeArm &&
+                                            !dragging &&
+                                            flingCardId == null &&
+                                            flingDragCardId == null &&
+                                            actionCardId == null
+                                        ) {
+                                            armFling(-1f)
+                                        }
+                                    }
+                                } else if (flingEnabled && inRightFlingZone) {
+                                    startLongPress {
+                                        if (gestureActive &&
+                                            !movedBeforeArm &&
+                                            !dragging &&
+                                            flingCardId == null &&
+                                            flingDragCardId == null &&
+                                            actionCardId == null
+                                        ) {
+                                            armFling(1f)
+                                        }
+                                    }
+                                }
+                            }
+
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                val delta = change.positionChange()
+                                totalX += delta.x
+                                totalY += delta.y
+                                tracker.addPosition(change.uptimeMillis, change.position)
+
+                                // 长按已进入抛飞状态：卡片跟随手指移动，松手时判定完成或撤销
+                                if (flingDragCardId != null) {
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        break
+                                    }
+                                    flingDragX = totalX
+                                    flingDragY = totalY
+                                    val upNow = totalY < 0f && change.position.y <= upThresholdY
+                                    if (upNow && !flingThresholdHit) {
+                                        flingThresholdHit = true
+                                        haptics.confirm()
+                                    } else if (!upNow) {
+                                        flingThresholdHit = false
+                                    }
+                                    change.consume()
+                                    continue
+                                }
+
+                                // 长按已进入销毁/收藏状态：卡片随手指纵向移动
+                                if (actionDragging) {
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        break
+                                    }
+                                    actionDragY = totalY
+                                    val fingerY = change.position.y
+                                    val upNow = totalY < 0f && fingerY <= upThresholdY
+                                    if (upNow && !actionUpHit) {
+                                        actionUpHit = true
+                                        haptics.confirm()
+                                    } else if (!upNow) {
+                                        actionUpHit = false
+                                    }
+                                    val downNow = totalY > 0f && totalY >= actionDownReleasePx
+                                    if (downNow && !actionDownHit) {
+                                        actionDownHit = true
+                                        haptics.confirm()
+                                    } else if (!downNow) {
+                                        actionDownHit = false
+                                    }
+                                    change.consume()
+                                    continue
+                                }
+
+                                if (!change.pressed) break
+                                if (!movedBeforeArm && (abs(totalX) > slop || abs(totalY) > slop)) {
+                                    movedBeforeArm = true
+                                    cancelLongPress()
+                                }
+                                val primary = if (latestMode == CarouselMode.WHEEL) totalY else totalX
+                                val secondary = if (latestMode == CarouselMode.WHEEL) totalX else totalY
+                                if (!dragging && !verticalLocked) {
+                                    if (abs(primary) > slop && abs(primary) > abs(secondary) * 1.15f) {
+                                        dragging = true
+                                        latestDragStart()
+                                    } else if (
+                                        abs(secondary) > slop * 2.2f &&
+                                        abs(secondary) > abs(primary) * 1.15f
+                                    ) {
+                                        verticalLocked = true
+                                    }
+                                }
+                                if (dragging) {
+                                    val slides = -primary / stepPx
+                                    latestDrag(slides)
+                                    // 震动挡位为“多”时细化刻度密度，增加震动次数
+                                    val tickStride = if (haptics.isHigh) 4f else 2f
+                                    val mark = (abs(slides) * tickStride).toInt()
+                                    if (mark != lastTick) {
+                                        if (mark > 0) {
+                                            haptics.tick()
+                                        }
+                                        lastTick = mark
+                                    }
+                                    change.consume()
+                                }
+                            }
+
+                            cancelLongPress()
+                            gestureActive = false
+
+                            val armedCardId = flingDragCardId
+                            val actionId = actionCardId
+                            if (armedCardId != null) {
+                                val shouldFling = flingThresholdHit
+                                if (shouldFling) {
+                                    val dir = if (flingZoneDir != 0f) flingZoneDir else if (totalX >= 0f) 1f else -1f
+                                    flingDragCardId = null
+                                    flingDragX = 0f
+                                    flingDragY = 0f
+                                    startFlyOut(armedCardId, dir, totalX, totalY)
+                                } else {
+                                    cancelFlyOut()
+                                }
+                            } else if (actionDragging && actionId != null) {
+                                actionDragging = false
+                                val absX = abs(totalX)
+                                val absY = abs(totalY)
+                                val verticalDominant = absY > absX * 1.1f
+                                when {
+                                    verticalDominant && actionUpHit -> {
+                                        val startY = actionDragY
+                                        flingScope.launch {
+                                            animate(
+                                                initialValue = startY,
+                                                targetValue = -(stageHpx * 0.9f + cardHpx),
+                                                animationSpec = tween(
+                                                    durationMillis = 220,
+                                                    easing = CubicBezierEasing(0.3f, 0f, 0.72f, 1f)
+                                                )
+                                            ) { value, _ -> actionDragY = value }
+                                            if (actionCardId == actionId) {
+                                                actionCardId = null
+                                                actionDragY = 0f
+                                            }
+                                            latestDestroyCard(actionId)
+                                        }
+                                    }
+
+                                    verticalDominant && actionDownHit -> {
+                                        latestBookmarkCard(actionId)
+                                        val startY = actionDragY
+                                        flingScope.launch {
+                                            animate(
+                                                initialValue = startY,
+                                                targetValue = 0f,
+                                                animationSpec = tween(durationMillis = 180)
+                                            ) { value, _ -> actionDragY = value }
+                                            if (actionCardId == actionId) {
+                                                actionCardId = null
+                                                actionDragY = 0f
+                                            }
+                                        }
+                                    }
+
+                                    else -> {
+                                        val startY = actionDragY
+                                        flingScope.launch {
+                                            animate(
+                                                initialValue = startY,
+                                                targetValue = 0f,
+                                                animationSpec = tween(durationMillis = 180)
+                                            ) { value, _ -> actionDragY = value }
+                                            if (actionCardId == actionId) {
+                                                actionCardId = null
+                                                actionDragY = 0f
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (dragging) {
+                                val velocity = tracker.calculateVelocity()
+                                val primaryVel = if (latestMode == CarouselMode.WHEEL) velocity.y else velocity.x
+                                val total = if (latestMode == CarouselMode.WHEEL) totalY else totalX
+                                val forward = -total / stepPx
+                                val flingForward = -primaryVel
+                                val direction = when {
+                                    forward > 0.22f || flingForward > 500f -> 1
+                                    forward < -0.22f || flingForward < -500f -> -1
+                                    else -> 0
+                                }
+                                if (direction != 0) {
+                                    haptics.snap()
+                                }
+                                latestSwipeEnd(direction, position.value + dragSlides())
+                            }
+                        }
+                    } finally {
+                        cancelLongPress()
+                        if (flingDragCardId != null && flingCardId == null) {
+                            flingDragCardId = null
+                            flingDragX = 0f
+                            flingDragY = 0f
+                        }
+                        if (actionDragging) {
+                            actionDragging = false
+                            actionCardId = null
+                            actionDragY = 0f
+                        }
                     }
                 }
+        ) {
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0x1C2F6BFF),
+                            Color(0x0D2F6BFF),
+                            Color.Transparent
+                        ),
+                        center = Offset(w / 2f, h / 2f),
+                        radius = w * 0.72f
+                    )
+                    onDrawBehind {
+                        drawCircle(
+                            brush = brush,
+                            radius = w * 0.66f,
+                            center = Offset(w / 2f, h / 2f)
+                        )
+                    }
+                }
+        )
+
+        val slotRange = when (mode) {
+            CarouselMode.SCATTER -> -1..3
+            CarouselMode.FAN, CarouselMode.CUBE, CarouselMode.BOUNCE -> -1..1
+            else -> -1..1
+        }
+        val slots = buildList {
+            val seen = HashSet<Int>()
+            for (k in slotRange) {
+                val idx = mod(base + k, count)
+                if (seen.add(idx)) add(idx)
             }
-            addAll(seen.values)
         }
 
-        slots.forEach { (idx, _, pose) ->
+        slots.forEach { idx ->
             key(idx) {
-                val blurModifier = if (pose.blurDp > 0.05f) {
-                    Modifier.blur(pose.blurDp.dp, BlurredEdgeTreatment.Unbounded)
-                } else {
-                    Modifier
-                }
+                val baseD = circularOffset(idx, base.toFloat(), count)
+                // 两侧卡片以透明度衰减表现景深，移除实时高斯模糊避免滑动掉帧
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .zIndex(pose.zIndex)
+                        .zIndex(200f - abs(baseD) * 10f)
                         .size(cardW, cardH)
                         .graphicsLayer {
-                            translationX = pose.x
-                            translationY = pose.y
+                            val display = position.value + dragSlides()
+                            val d = circularOffset(idx, display, count)
+                            val frac = abs(display - display.roundToInt())
+                            val pose = poseFor(mode, d, cardWpx, cardHpx, densityScale, frac)
+                            val cardId = cards[idx].id
+                            val flingActive = flingCardId != null && flingCardId == cardId
+                            val dragActive = flingDragCardId != null && flingDragCardId == cardId
+                            val actionActive = actionCardId != null && actionCardId == cardId
+                            val p = if (flingActive) flingProgress.value else 0f
+                            val dir = flingDir
+                            val endX = dir * stageWpx * 2.05f
+                            val endY = -stageHpx * 1.45f
+                            val flyX = flingStartX + (endX - flingStartX) * p
+                            val flyY = flingStartY + (endY - flingStartY) * p
+                            translationX = pose.x + when {
+                                flingActive -> flyX
+                                dragActive -> flingDragX
+                                else -> 0f
+                            }
+                            translationY = pose.y + when {
+                                flingActive -> flyY
+                                dragActive -> flingDragY
+                                actionActive -> actionDragY
+                                else -> 0f
+                            }
                             rotationX = pose.rotationX
-                            rotationY = pose.rotationY
-                            rotationZ = pose.rotationZ
-                            scaleX = pose.scale
-                            scaleY = pose.scale
-                            alpha = pose.alpha
+                            rotationY = pose.rotationY - if (flingActive) dir * 30f * p else 0f
+                            rotationZ = pose.rotationZ + when {
+                                flingActive -> dir * 26f * p
+                                dragActive -> (flingDragX / cardWpx) * 14f
+                                else -> 0f
+                            }
+                            val dragScale = if (dragActive) 1.03f else 1f
+                            val actionScale = if (actionActive) 1.02f else 1f
+                            val scale = pose.scale * dragScale * actionScale * if (flingActive) (1f - 0.14f * p) else 1f
+                            scaleX = scale
+                            scaleY = scale
+                            val baseAlpha = if (pose.visible) pose.alpha else 0f
+                            val actionAlpha = if (actionActive) {
+                                (1f - smoothstep(cardHpx * 0.45f, cardHpx * 1.15f, abs(actionDragY))).coerceIn(0f, 1f)
+                            } else {
+                                1f
+                            }
+                            alpha = baseAlpha * actionAlpha * if (flingActive) (1f - smoothstep(0.5f, 1f, p)) else 1f
                             cameraDistance = 16f * densityScale
                             transformOrigin = TransformOrigin(0.5f, 0.5f)
                         }
-                        .then(blurModifier)
                 ) {
-                    CardItem(
-                        card = cards[idx],
-                        index = idx,
-                        flipped = flippedIndex == idx,
-                        mastered = mastered.contains(idx),
-                        compact = compact
-                    )
+                    val flashMatched = searchFlashCardId != null && searchFlashCardId == cards[idx].id
+                    val fallbackTap = remember(idx) { { latestTapState.value(idx) } }
+                    val cardAccent = remember(paperTint) { accentForPaperTint(paperTint) }
+                    CompositionLocalProvider(
+                        LocalCardTapFallback provides fallbackTap,
+                        LocalCardAccent provides cardAccent
+                    ) {
+                        CardItem(
+                            card = cards[idx],
+                            index = idx,
+                            flipped = flippedIndex == idx,
+                            mastered = mastered.contains(idx),
+                            compact = compact,
+                            knowledge = knowledge,
+                            onOpenNode = openNodeCallback,
+                            onOpenSource = sourceCallback,
+                            onOpenMindMap = mindMapCallback,
+                            examOnly = examOnly,
+                            seenCount = seenCounts[cards[idx].id] ?: 0,
+                            clozeDefaultVisible = clozeDefaultVisible,
+                            layersDefaultCollapsed = layersDefaultCollapsed,
+                            highlightField = if (flashMatched) searchFlashField else null,
+                            highlightToken = if (flashMatched) searchFlashToken else 0L,
+                            paperTint = paperTint
+                        )
+                    }
+                    if (cards[idx].id in bookmarkedIds) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(28.dp))
+                        ) {
+                            BookmarkRibbon(
+                                compact = compact,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(end = if (compact) 7.dp else 9.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -348,14 +868,14 @@ fun CarouselStage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(mode, count, cardWpx, cardHpx) {
+                .zIndex(-100f)
+                .pointerInput(mode, count, cardWpx, cardHpx, gesturesEnabled) {
+                    if (!gesturesEnabled) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        val tracker = VelocityTracker()
-                        tracker.addPosition(down.uptimeMillis, down.position)
                         var totalX = 0f
                         var totalY = 0f
-                        var dragging = false
+                        var moved = false
                         var lastChange: PointerInputChange = down
                         val slop = viewConfiguration.touchSlop
 
@@ -367,30 +887,12 @@ fun CarouselStage(
                             val delta = change.positionChange()
                             totalX += delta.x
                             totalY += delta.y
-                            tracker.addPosition(change.uptimeMillis, change.position)
-                            val primary = if (latestMode == CarouselMode.WHEEL) totalY else totalX
-                            if (!dragging && abs(primary) > slop) dragging = true
-                            if (dragging) {
-                                latestDrag(primary / stepPx)
-                                change.consume()
+                            if (abs(totalX) > slop || abs(totalY) > slop) {
+                                moved = true
                             }
                         }
 
-                        if (dragging) {
-                            val velocity = tracker.calculateVelocity()
-                            val primaryVel = if (latestMode == CarouselMode.WHEEL) velocity.y else velocity.x
-                            val total = if (latestMode == CarouselMode.WHEEL) totalY else totalX
-                            val forward = -total / stepPx
-                            val flingForward = -primaryVel
-                            val basePos = position.value.roundToInt()
-                            val target = when {
-                                forward > 0.18f || flingForward > 500f -> basePos + 1
-                                forward < -0.18f || flingForward < -500f -> basePos - 1
-                                else -> basePos
-                            }
-                            latestDrag(0f)
-                            latestSnap(target)
-                        } else {
+                        if (!moved && !lastChange.isConsumed) {
                             val hit = hitTest(
                                 tap = lastChange.position,
                                 stageW = stageWpx,
@@ -408,11 +910,46 @@ fun CarouselStage(
                                 val cardBottom = stageHpx / 2f + cardHpx / 2f
                                 val onFooter = hit == centerCard &&
                                     lastChange.position.y in footerTop..cardBottom
-                                if (onFooter) latestSource(hit) else latestTap(hit)
+                                if (onFooter) {
+                                    latestSource(hit)
+                                } else {
+                                    if (hit != centerCard) {
+                                        haptics.snap()
+                                    }
+                                    latestTap(hit)
+                                }
                             }
                         }
                     }
                 }
         )
+        }
+    }
+}
+
+/** 阅读软件风格的红色书签丝带，挂在卡片右上角 */
+@Composable
+private fun BookmarkRibbon(
+    compact: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val ribbonColor = Color(0xFFE53935)
+    Canvas(
+        modifier = modifier.size(
+            width = if (compact) 11.dp else 13.dp,
+            height = if (compact) 24.dp else 28.dp
+        )
+    ) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(0f, 0f)
+            lineTo(w, 0f)
+            lineTo(w, h)
+            lineTo(w / 2f, h * 0.78f)
+            lineTo(0f, h)
+            close()
+        }
+        drawPath(path, color = ribbonColor)
     }
 }

@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.DropdownMenu
@@ -42,6 +44,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flashcard.app.R
@@ -63,11 +66,17 @@ fun TopBar(
     books: List<Book>,
     currentBookId: String,
     onSelectBook: (Book) -> Unit,
-    onOpenShelf: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSearch: (() -> Unit)? = null,
+    cardCounter: String? = null,
+    onSubtitleClick: () -> Unit = {},
+    showExamToggle: Boolean = false,
+    examOnly: Boolean = false,
+    onToggleExamOnly: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val haptics = rememberHaptics()
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -87,7 +96,10 @@ fun TopBar(
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                                onClick = { menuOpen = true }
+                                onClick = {
+                                    haptics.tap()
+                                    menuOpen = true
+                                }
                             ),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -115,6 +127,7 @@ fun TopBar(
                         books.forEach { book ->
                             DropdownMenuItem(
                                 onClick = {
+                                    haptics.tap()
                                     menuOpen = false
                                     onSelectBook(book)
                                 },
@@ -175,38 +188,107 @@ fun TopBar(
                 }
 
                 Spacer(Modifier.height(3.dp))
-                BasicText(
-                    text = bookSubtitle,
-                    style = TextCaption,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            haptics.tap()
+                            onSubtitleClick()
+                        }
+                        .padding(vertical = 1.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BasicText(
+                        text = bookSubtitle,
+                        modifier = Modifier.weight(1f, fill = false),
+                        style = TextCaption,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Icon(
+                        painter = painterResource(R.drawable.ic_ip_down),
+                        contentDescription = "展开目录",
+                        tint = Ink2,
+                        modifier = Modifier.size(11.dp)
+                    )
+                }
             }
         }
 
         Spacer(Modifier.width(8.dp))
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            IpIconButton(
-                iconRes = R.drawable.ic_ip_bookshelf,
-                contentDescription = "打开书架",
-                onClick = onOpenShelf
-            )
+        Column(horizontalAlignment = Alignment.End) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (showExamToggle && onToggleExamOnly != null) {
+                    ExamToggleButton(active = examOnly, onClick = onToggleExamOnly)
+                }
 
-            IpIconButton(
-                iconRes = R.drawable.ic_ip_setting,
-                contentDescription = "打开设置",
-                onClick = onOpenSettings
-            )
+                if (onOpenSearch != null) {
+                    IpIconButton(
+                        iconRes = R.drawable.ic_ip_search,
+                        contentDescription = "搜索书籍与卡片",
+                        onClick = onOpenSearch
+                    )
+                }
+
+                IpIconButton(
+                    iconRes = R.drawable.ic_ip_setting,
+                    contentDescription = "打开设置",
+                    onClick = onOpenSettings
+                )
+            }
+            if (!cardCounter.isNullOrEmpty()) {
+                Spacer(Modifier.height(1.dp))
+                BasicText(
+                    text = cardCounter,
+                    style = TextCaption.copy(
+                        fontWeight = FontWeight.Medium,
+                        color = Ink2,
+                        fontFeatureSettings = "tnum"
+                    )
+                )
+            }
         }
     }
 }
 
 private fun parseCoverColor(value: String): Color =
     Color(("FF" + value.removePrefix("#")).toLong(16))
+
+@Composable
+private fun ExamToggleButton(active: Boolean, onClick: () -> Unit) {
+    val haptics = rememberHaptics()
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (active) Blue else Color.White)
+            .border(1.dp, if (active) Blue else Line, RoundedCornerShape(9.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        BasicText(
+            text = "考",
+            style = TextStyle(
+                fontFamily = AppFont,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (active) Color.White else Ink2
+            )
+        )
+    }
+}
 
 @Composable
 fun IpIconButton(
@@ -218,6 +300,7 @@ fun IpIconButton(
     size: androidx.compose.ui.unit.Dp = 32.dp,
     iconSize: androidx.compose.ui.unit.Dp = 16.dp
 ) {
+    val haptics = rememberHaptics()
     Box(
         modifier = modifier
             .size(size)
@@ -227,7 +310,10 @@ fun IpIconButton(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onClick
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -236,6 +322,107 @@ fun IpIconButton(
             contentDescription = contentDescription,
             tint = tint,
             modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+@Composable
+fun MindMapChip(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val haptics = rememberHaptics()
+    val accent = LocalCardAccent.current
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(7.dp))
+            .background(accent.soft)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
+            )
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_ip_mindmap),
+            contentDescription = "打开知识脑图",
+            tint = accent.deep,
+            modifier = Modifier.size(11.dp)
+        )
+        Spacer(Modifier.width(3.dp))
+        BasicText(
+            text = "脑图",
+            style = TextStyle(
+                fontFamily = AppFont,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = accent.deep
+            )
+        )
+    }
+}
+
+@Composable
+fun CardReviewStatus(
+    mastered: Boolean,
+    modifier: Modifier = Modifier,
+    fontSize: TextUnit = 11.5.sp
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(5.dp)
+                .clip(CircleShape)
+                .background(if (mastered) Green else Color(0xFFB9C2D2))
+        )
+        BasicText(
+            text = if (mastered) "已掌握" else "待复习",
+            style = TextStyle(
+                fontFamily = AppFont,
+                fontSize = fontSize,
+                fontWeight = FontWeight.Medium,
+                color = if (mastered) Green else Muted
+            ),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun SeenCountBadge(
+    count: Int,
+    modifier: Modifier = Modifier,
+    fontSize: TextUnit = 11.5.sp
+) {
+    val active = count > 0
+    val accent = LocalCardAccent.current
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_ip_preview_open),
+            contentDescription = "看过次数",
+            tint = if (active) accent.deep else Muted,
+            modifier = Modifier.size(13.dp)
+        )
+        BasicText(
+            text = count.toString(),
+            style = TextStyle(
+                fontFamily = AppFont,
+                fontSize = fontSize,
+                fontWeight = FontWeight.Medium,
+                color = if (active) accent.deep else Muted,
+                fontFeatureSettings = "tnum"
+            ),
+            maxLines = 1
         )
     }
 }
@@ -259,10 +446,12 @@ fun RatingBar(
                     strokeWidth = 1.dp.toPx()
                 )
             }
-            .windowInsetsPadding(WindowInsets.navigationBars)
+            .windowInsetsPadding(WindowInsets.navigationBars),
+        contentAlignment = Alignment.Center
     ) {
         Row(
             modifier = Modifier
+                .widthIn(max = 560.dp)
                 .fillMaxWidth()
                 .height(64.dp)
                 .padding(horizontal = 22.dp),
@@ -403,6 +592,7 @@ private fun RateButton(
     modifier: Modifier = Modifier
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val haptics = rememberHaptics()
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.94f else 1f,
@@ -415,7 +605,10 @@ private fun RateButton(
             .clickable(
                 interactionSource = interaction,
                 indication = null,
-                onClick = onClick
+                onClick = {
+                    haptics.confirm()
+                    onClick()
+                }
             )
             .graphicsLayer {
                 scaleX = scale

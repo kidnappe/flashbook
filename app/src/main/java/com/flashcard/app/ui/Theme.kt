@@ -4,9 +4,11 @@ import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.flashcard.app.R
 
 val Blue = Color(0xFF2F6BFF)
 val BlueDeep = Color(0xFF2158E6)
@@ -25,6 +27,9 @@ val ContentInk = Color(0xFF374151)
 
 /** 全局界面字体：系统无衬线字体，中文回退到系统黑体 */
 val AppFont: FontFamily = FontFamily.SansSerif
+
+/** 隶书字体：仅包含“收藏”两字，用于收藏页金色大字虚影 */
+val LibianFont: FontFamily = FontFamily(Font(R.font.libian))
 
 private val BaseText = TextStyle(fontFamily = AppFont)
 
@@ -105,6 +110,25 @@ val TextButton = BaseText.copy(
     color = Ink
 )
 
+enum class CardSizeLevel(
+    val id: String,
+    val label: String,
+    val widthFraction: Float,
+    val maxWidthDp: Float,
+    val heightInsetDp: Float,
+    val maxHeightDp: Float,
+    val bottomPaddingDp: Float
+) {
+    SMALL("small", "小", 0.82f, 320f, 10f, 512f, 74f),
+    MEDIUM("medium", "中", 0.85f, 332f, 18f, 552f, 69f),
+    LARGE("large", "大", 0.88f, 344f, 26f, 592f, 64f),
+    XLARGE("xlarge", "特大", 0.88f, 344f, 26f, 620f, 72f);
+
+    companion object {
+        fun fromId(id: String?): CardSizeLevel = entries.firstOrNull { it.id == id } ?: LARGE
+    }
+}
+
 enum class CarouselMode(
     val id: String,
     val no: String,
@@ -114,13 +138,12 @@ enum class CarouselMode(
 ) {
     STACK("stack", "01", "层叠", "层叠滑走", "顶卡旋转飞出，下一张顶上回弹"),
     COVERFLOW("coverflow", "02", "封面", "封面流", "中间最大，两侧立起带透视"),
-    SNAP("snap", "03", "吸附", "横向吸附", "滑过中线自动咬住回正"),
-    FAN("fan", "04", "扇形", "扇形展开", "手牌一样展开，抽中的滑到最前"),
-    WHEEL("wheel", "06", "滚轮", "纵向滚轮", "上下拨着换，正对的卡最大"),
-    CUBE("cube", "07", "立方", "立方体面", "卡片贴在立方体上，整块转过去"),
-    PEEK("peek", "08", "窥视", "侧边窥视", "后面的卡从两侧探出来"),
-    SCATTER("scatter", "09", "打散", "打散聚拢", "先炸开再收回成新一叠"),
-    BOUNCE("bounce", "10", "过冲", "过冲滑入", "冲过中线再多滑一点，弹回");
+    FAN("fan", "03", "扇形", "扇形展开", "手牌一样展开，抽中的滑到最前"),
+    WHEEL("wheel", "04", "滚轮", "纵向滚轮", "上下拨着换，正对的卡最大"),
+    CUBE("cube", "05", "立方", "立方体面", "卡片贴在立方体上，整块转过去"),
+    PEEK("peek", "06", "窥视", "侧边窥视", "后面的卡从两侧探出来"),
+    SCATTER("scatter", "07", "打散", "打散聚拢", "先炸开再收回成新一叠"),
+    BOUNCE("bounce", "08", "过冲", "过冲滑入", "冲过中线再多滑一点，弹回");
 
     companion object {
         fun fromId(id: String?): CarouselMode =
@@ -129,11 +152,12 @@ enum class CarouselMode(
 }
 
 fun springFor(mode: CarouselMode): SpringSpec<Float> = when (mode) {
-    CarouselMode.BOUNCE -> spring(dampingRatio = 0.42f, stiffness = 220f)
-    CarouselMode.STACK -> spring(dampingRatio = 0.72f, stiffness = 320f)
-    CarouselMode.FAN, CarouselMode.SCATTER -> spring(dampingRatio = 0.78f, stiffness = 280f)
-    CarouselMode.SNAP -> spring(dampingRatio = 0.9f, stiffness = 480f)
-    else -> spring(dampingRatio = 0.85f, stiffness = 360f)
+    CarouselMode.BOUNCE -> spring(dampingRatio = 0.55f, stiffness = 240f)
+    CarouselMode.STACK -> spring(dampingRatio = 0.82f, stiffness = 300f)
+    CarouselMode.FAN, CarouselMode.SCATTER -> spring(dampingRatio = 0.84f, stiffness = 260f)
+    CarouselMode.CUBE -> spring(dampingRatio = 0.88f, stiffness = 280f)
+    CarouselMode.WHEEL -> spring(dampingRatio = 0.88f, stiffness = 260f)
+    else -> spring(dampingRatio = 0.86f, stiffness = 300f)
 }
 
 fun mod(value: Int, n: Int): Int = ((value % n) + n) % n
