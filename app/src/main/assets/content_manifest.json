@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "contentVersion": 4,
+  "contentHash": "sha256:10bbebfe9217e4e634c0c6748e88e075ef2c0a6b471966db4ea08c1ba6045aec",
+  "generatedAt": "2026-12-24 11:46:09",
+  "counts": {
+    "cards": 731,
+    "concepts": 3632,
+    "relations": 4755,
+    "clozeBlocks": 1594
+  }
+}
