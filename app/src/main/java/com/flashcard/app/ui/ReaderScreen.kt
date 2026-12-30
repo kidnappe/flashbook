@@ -26,6 +26,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -59,6 +60,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -93,6 +95,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -125,9 +128,15 @@ import com.flashcard.app.model.TextSpan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import com.flashcard.app.core.annotate.AnnotationKind
+import com.flashcard.app.core.annotate.AnnotationRecord
+import com.flashcard.app.core.annotate.AnnotationScope
+import com.flashcard.app.core.annotate.AnnotationStore
+import com.flashcard.app.core.annotate.InkPageAnchor
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -152,6 +161,61 @@ private fun blendColors(a: Color, b: Color, t: Float): Color = Color(
     alpha = a.alpha + (b.alpha - a.alpha) * t
 )
 
+/** 本书标注上下文：文本标注 + 按页解析后的墨迹 */
+private class BookAnnotationContext(
+    val bookId: String,
+    val marks: List<AnnotationRecord>,
+    val pageKeyToIndex: Map<String, Int>,
+    val inkByPage: Map<Int, List<AnnotationRecord>>
+)
+
+private fun pageKeyOf(page: BookPage): String =
+    InkPageAnchor.fromPage(page.firstAnchor, page.firstBlockIndex)
+
+private fun resolveInkPageIndex(
+    record: AnnotationRecord,
+    paginated: PaginatedBook,
+    pageKeyToIndex: Map<String, Int>
+): Int? {
+    pageKeyToIndex[record.anchor]?.let { return it }
+    InkPageAnchor.anchorOf(record.anchor)?.let { anchor ->
+        paginated.anchorToPage[anchor]?.let { return it }
+    }
+    InkPageAnchor.blockIndexOf(record.anchor)?.let { blockIndex ->
+        paginated.blockIndexToPage[blockIndex]?.let { return it }
+    }
+    return record.startOffset.takeIf { it in paginated.pages.indices }
+}
+
+private fun buildBookAnnotation(
+    store: AnnotationStore?,
+    bookId: String,
+    paginated: PaginatedBook?
+): BookAnnotationContext? {
+    if (store == null) return null
+    val all = store.all()
+    val ink = all.filter {
+        !it.deleted && it.kind == AnnotationKind.INK &&
+            it.scope == AnnotationScope.BOOK && it.targetId == bookId
+    }
+    val marks = all.filter {
+        !it.deleted && it.kind in AnnotationKind.TEXT_KINDS &&
+            it.scope == AnnotationScope.BOOK && it.targetId == bookId
+    }
+    // 滚动阅读模式没有分页信息，仅提供文本标注
+    if (paginated == null) {
+        return BookAnnotationContext(bookId, marks, emptyMap(), emptyMap())
+    }
+    val keyToIndex = HashMap<String, Int>()
+    paginated.pages.forEachIndexed { index, page -> keyToIndex[pageKeyOf(page)] = index }
+    val inkByPage = HashMap<Int, MutableList<AnnotationRecord>>()
+    for (record in ink) {
+        val index = resolveInkPageIndex(record, paginated, keyToIndex) ?: continue
+        inkByPage.getOrPut(index) { ArrayList() }.add(record)
+    }
+    return BookAnnotationContext(bookId, marks, keyToIndex, inkByPage)
+}
+
 @Composable
 fun ReaderScreen(
     book: Book,
@@ -160,7 +224,11 @@ fun ReaderScreen(
     spans: List<TextSpan> = emptyList(),
     onBack: () -> Unit,
     onReady: () -> Unit = {},
-    visible: Boolean = true
+    visible: Boolean = true,
+    penModeAvailable: Boolean = false,
+    onTogglePenMode: () -> Unit = {},
+    pdfMode: Boolean = false,
+    onTogglePdfMode: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -379,9 +447,30 @@ fun ReaderScreen(
         var searchOpen by remember { mutableStateOf(false) }
         var searchQuery by remember { mutableStateOf("") }
         var sessionSeconds by remember(book.id) { mutableLongStateOf(savedProgress?.seconds ?: 0L) }
+        val pdfIndex = remember(book.id) { PdfBookRepository.loadIndex(context, book.id) }
+        val showPdf = pdfMode && pdfIndex != null
+        var pdfPage by remember(book.id) { mutableIntStateOf(PdfBookRepository.loadPage(context, book.id)) }
+        var pdfFlashNorm by remember(book.id) { mutableStateOf<List<Float>?>(null) }
+        var pdfFlashNonce by remember(book.id) { mutableIntStateOf(0) }
 
-        LaunchedEffect(error, parsed, paginated, initialized, pageTurnStyle, scrollBook) {
-            val ready = error != null || (
+        LaunchedEffect(showPdf, anchor, pageLabel, pdfIndex) {
+            if (!showPdf || pdfIndex == null) return@LaunchedEffect
+            val maxPage = (pdfIndex.pageCount - 1).coerceAtLeast(0)
+            val target = pdfIndex.resolve(anchor, pageLabel)
+            if (target != null) {
+                pdfPage = (target.first - 1).coerceIn(0, maxPage)
+                pdfFlashNorm = target.second
+                if (target.second != null) pdfFlashNonce++
+            } else {
+                pdfPage = pdfPage.coerceIn(0, maxPage)
+            }
+        }
+        LaunchedEffect(showPdf, pdfPage, book.id) {
+            if (showPdf) PdfBookRepository.savePage(context, book.id, pdfPage)
+        }
+
+        LaunchedEffect(error, parsed, paginated, initialized, pageTurnStyle, scrollBook, showPdf) {
+            val ready = showPdf || error != null || (
                 parsed != null && (
                     if (pageTurnStyle == PageTurnStyle.SCROLL) {
                         scrollBook != null
@@ -665,6 +754,14 @@ fun ReaderScreen(
 
         val pages = paginated?.pages ?: emptyList()
         val pageCount = pages.size
+        val penMode = LocalPenMode.current
+        val annotationStore = LocalAnnotationStore.current
+        val textMarkController = LocalTextMarkController.current
+        val emptyAnnotationRevision = remember { MutableStateFlow(0) }
+        val annotationRevision by (annotationStore?.revision ?: emptyAnnotationRevision).collectAsState()
+        val bookAnnotation = remember(annotationRevision, annotationStore, book.id, paginated) {
+            buildBookAnnotation(annotationStore, book.id, paginated)
+        }
         val initialResolvedPage = remember(paginated, initialized, pageTurnStyle) {
             if (pageTurnStyle != PageTurnStyle.SCROLL && !initialized &&
                 paginated != null && paginated!!.pages.isNotEmpty()
@@ -704,7 +801,11 @@ fun ReaderScreen(
         } else {
             ((currentOrdinal + 1) * 100f / totalUnits).roundToInt().coerceIn(1, 100)
         }
-        val chapterSubtitle = if (currentToc != null) {
+        val chapterSubtitle = if (showPdf && pdfIndex != null) {
+            val pages = pdfIndex.pageCount.coerceAtLeast(1)
+            val pct = ((pdfPage.coerceIn(0, pages - 1) + 1) * 100f / pages).roundToInt().coerceIn(1, 100)
+            "PDF · 第 ${pdfPage.coerceIn(0, pages - 1) + 1} / $pages 页 · $pct%"
+        } else if (currentToc != null) {
             "${currentToc.title} · $percentInt%"
         } else {
             "第 ${currentOrdinal + 1} / $totalUnits 处 · $percentInt%"
@@ -744,11 +845,24 @@ fun ReaderScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .clipToBounds()
-                    .pointerInput(paginated, panel == null, searchOpen, pageTurnStyle) {
-                        if (pageTurnStyle == PageTurnStyle.SCROLL) return@pointerInput
+                    .pointerInput(paginated, panel == null, searchOpen, pageTurnStyle, penMode, showPdf) {
+                        if (showPdf || pageTurnStyle == PageTurnStyle.SCROLL) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val p = paginated ?: return@awaitEachGesture
+                            // 笔模式下触控笔与笔活动期间的手掌触摸不参与翻页
+                            if (shouldIgnoreGestureDown(down, penMode)) {
+                                return@awaitEachGesture
+                            }
+                            // 正在拖动文本选区手柄：不处理翻页也不清选区
+                            if (textMarkController?.isAdjusting == true) {
+                                return@awaitEachGesture
+                            }
+                            // 存在待确认的文本选区时，先清除选区并忽略本次手势
+                            if (textMarkController?.selection != null) {
+                                textMarkController.clear()
+                                return@awaitEachGesture
+                            }
                             if (panel != null || searchOpen || turning || p.pages.isEmpty()) {
                                 return@awaitEachGesture
                             }
@@ -758,16 +872,38 @@ fun ReaderScreen(
                             var dragging = false
                             var dragDir = 0
                             var last = down
+                            var cancelled = false
                             val slop = viewConfiguration.touchSlop
 
                             while (true) {
                                 val event = awaitPointerEvent()
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                 last = change
-                                if (!change.pressed) break
-                                val delta = change.positionChange()
+                                if (!change.pressed) {
+                                    // 长按选字后抬手：本次手势已转为文本选择，不再触发点击/翻页
+                                    if (textMarkController?.isSelecting == true) cancelled = true
+                                    break
+                                }
+                                // 笔模式下墨迹层会消费手指事件，这里仍按位置差计算翻页位移
+                                val delta = if (penMode) {
+                                    change.positionChangeIgnoreConsumed()
+                                } else {
+                                    change.positionChange()
+                                }
                                 totalX += delta.x
                                 tracker.addPosition(change.uptimeMillis, change.position)
+                                // 书写中或正在选字时，取消翻页手势，避免手掌误触或与选字冲突
+                                if ((penMode && StylusGate.isStylusActive()) || textMarkController?.isSelecting == true) {
+                                    if (dragging) {
+                                        dragging = false
+                                        draggingTurn = false
+                                        turning = false
+                                        turnDirection = 0
+                                        turnProgressOverride = 0f
+                                    }
+                                    cancelled = true
+                                    break
+                                }
                                 if (!dragging && abs(totalX) > slop) {
                                     val dir = if (totalX < 0f) 1 else -1
                                     val target = currentPage + dir
@@ -814,7 +950,7 @@ fun ReaderScreen(
                                     turnProgress.snapTo(0f)
                                     turning = false
                                 }
-                            } else {
+                            } else if (!cancelled) {
                                 val tapX = last.position.x
                                 val w = screenWidthPx.toFloat()
                                 when {
@@ -829,6 +965,23 @@ fun ReaderScreen(
                     }
             ) {
                 when {
+                    showPdf && pdfIndex != null -> {
+                        val idx = pdfIndex
+                        PdfReaderContent(
+                            bookId = book.id,
+                            index = idx,
+                            pageNumber = pdfPage.coerceIn(0, (idx.pageCount - 1).coerceAtLeast(0)),
+                            highlightNorm = pdfFlashNorm,
+                            highlightNonce = pdfFlashNonce,
+                            onPageChange = {
+                                pdfPage = it
+                                pdfFlashNorm = null
+                            },
+                            onToggleChrome = { chromeVisible = !chromeVisible },
+                            modifier = Modifier.padding(top = contentTop, bottom = contentBottom)
+                        )
+                    }
+
                     error != null -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             BasicText(
@@ -891,7 +1044,8 @@ fun ReaderScreen(
                                                 theme = theme,
                                                 flashAnchor = flashAnchor,
                                                 flashSpans = flashSpans,
-                                                flashNonce = flashNonce
+                                                flashNonce = flashNonce,
+                                                bookAnnotation = bookAnnotation
                                             )
                                         }
                                     }
@@ -916,6 +1070,7 @@ fun ReaderScreen(
                                 topPad = contentTop,
                                 bottomPad = contentBottom,
                                 horizontalPad = horizontalPad,
+                                bookAnnotation = bookAnnotation,
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
@@ -934,6 +1089,7 @@ fun ReaderScreen(
                                             topPad = contentTop,
                                             bottomPad = contentBottom,
                                             horizontalPad = horizontalPad,
+                                            bookAnnotation = bookAnnotation,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     } else {
@@ -947,6 +1103,7 @@ fun ReaderScreen(
                                             topPad = contentTop,
                                             bottomPad = contentBottom,
                                             horizontalPad = horizontalPad,
+                                            bookAnnotation = bookAnnotation,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
@@ -965,6 +1122,7 @@ fun ReaderScreen(
                                             topPad = contentTop,
                                             bottomPad = contentBottom,
                                             horizontalPad = horizontalPad,
+                                            bookAnnotation = bookAnnotation,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                         Box(
@@ -983,6 +1141,7 @@ fun ReaderScreen(
                                                 topPad = contentTop,
                                                 bottomPad = contentBottom,
                                                 horizontalPad = horizontalPad,
+                                                bookAnnotation = bookAnnotation,
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                             Box(
@@ -1132,6 +1291,18 @@ fun ReaderScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        if (penModeAvailable) {
+                            ReaderPenToggleButton(
+                                active = penMode,
+                                onClick = onTogglePenMode
+                            )
+                        }
+                        if (pdfIndex != null) {
+                            ReaderPdfToggleButton(
+                                active = pdfMode,
+                                onClick = onTogglePdfMode
+                            )
+                        }
                         ReaderIconButton(
                             iconRes = R.drawable.ic_ip_search,
                             description = "搜索",
@@ -1171,6 +1342,42 @@ fun ReaderScreen(
                         )
                         .padding(top = 22.dp)
                 ) {
+                    if (showPdf && pdfIndex != null) {
+                        val pages = pdfIndex.pageCount.coerceAtLeast(1)
+                        Row(
+                            modifier = Modifier
+                                .widthIn(max = 640.dp)
+                                .fillMaxWidth()
+                                .align(Alignment.CenterHorizontally)
+                                .padding(horizontal = 14.dp)
+                                .height(38.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ChapterButton(
+                                label = "上一页",
+                                enabled = pdfPage > 0,
+                                onClick = { if (pdfPage > 0) pdfPage -= 1 }
+                            )
+                            ReaderSlider(
+                                progress = if (pages > 1) pdfPage.coerceIn(0, pages - 1).toFloat() / (pages - 1) else 0f,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 10.dp),
+                                onSeek = { fraction ->
+                                    if (pages > 1) {
+                                        pdfPage = (fraction * (pages - 1)).roundToInt().coerceIn(0, pages - 1)
+                                        pdfFlashNorm = null
+                                    }
+                                }
+                            )
+                            ChapterButton(
+                                label = "下一页",
+                                enabled = pdfPage < pages - 1,
+                                onClick = { if (pdfPage < pages - 1) pdfPage += 1 }
+                            )
+                        }
+                        Spacer(Modifier.height(54.dp))
+                    } else {
                     Row(
                         modifier = Modifier
                             .widthIn(max = 640.dp)
@@ -1257,6 +1464,7 @@ fun ReaderScreen(
                                 panel = if (panel == ReaderPanel.MORE) null else ReaderPanel.MORE
                             }
                         )
+                    }
                     }
 
                     Spacer(Modifier.navigationBarsPadding().height(4.dp))
@@ -1398,7 +1606,18 @@ fun ReaderScreen(
                                                 indication = null,
                                                 onClick = {
                                                     haptics.snap()
-                                                    jumpToBlock(blockIndex)
+                                                    if (showPdf && pdfIndex != null) {
+                                                        val targetAnchor = parsed?.blocks?.getOrNull(blockIndex)?.anchor
+                                                        val target = pdfIndex.resolve(targetAnchor, null)
+                                                        if (target != null) {
+                                                            val maxPage = (pdfIndex.pageCount - 1).coerceAtLeast(0)
+                                                            pdfPage = (target.first - 1).coerceIn(0, maxPage)
+                                                            pdfFlashNorm = target.second
+                                                            if (target.second != null) pdfFlashNonce++
+                                                        }
+                                                    } else {
+                                                        jumpToBlock(blockIndex)
+                                                    }
                                                     searchOpen = false
                                                     searchQuery = ""
                                                     chromeVisible = true
@@ -1444,6 +1663,7 @@ private fun CurlTurnView(
     topPad: Dp,
     bottomPad: Dp,
     horizontalPad: Dp = 24.dp,
+    bookAnnotation: BookAnnotationContext? = null,
     modifier: Modifier = Modifier
 ) {
     val densityScope = LocalDensity.current
@@ -1468,6 +1688,7 @@ private fun CurlTurnView(
             topPad = topPad,
             bottomPad = bottomPad,
             horizontalPad = horizontalPad,
+            bookAnnotation = bookAnnotation,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -1536,6 +1757,7 @@ private fun CurlTurnView(
                     topPad = topPad,
                     bottomPad = bottomPad,
                     horizontalPad = horizontalPad,
+                    bookAnnotation = bookAnnotation,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1610,9 +1832,14 @@ private fun BookPageView(
     topPad: Dp,
     bottomPad: Dp,
     horizontalPad: Dp = 24.dp,
+    bookAnnotation: BookAnnotationContext? = null,
     modifier: Modifier = Modifier
 ) {
-    Box(modifier = modifier.fillMaxSize().clipToBounds()) {
+    val penMode = LocalPenMode.current
+    val inkVisible = LocalInkVisible.current
+    val pageKey = pageKeyOf(page)
+    val pageIndex = bookAnnotation?.pageKeyToIndex?.get(pageKey)
+    val pageBody: @Composable BoxScope.() -> Unit = {
         PaperBackground(theme, Modifier.matchParentSize())
         Column(
             modifier = Modifier
@@ -1627,9 +1854,26 @@ private fun BookPageView(
                     theme = theme,
                     flashAnchor = flashAnchor,
                     flashSpans = flashSpans,
-                    flashNonce = flashNonce
+                    flashNonce = flashNonce,
+                    bookAnnotation = bookAnnotation
                 )
             }
+        }
+    }
+    Box(modifier = modifier.fillMaxSize().clipToBounds()) {
+        if (inkVisible && bookAnnotation != null && pageIndex != null) {
+            // 墨迹层作为页面内容的父容器：输入挂在父节点上，页面内容/翻页手势仍能收到事件
+            InkCanvasLayer(
+                scope = AnnotationScope.BOOK,
+                targetId = bookAnnotation.bookId,
+                anchor = pageKey,
+                blockIndex = page.firstBlockIndex,
+                fallbackPage = pageIndex,
+                interactive = penMode,
+                content = pageBody
+            )
+        } else {
+            Box(modifier = Modifier.matchParentSize(), content = pageBody)
         }
     }
 }
@@ -1641,7 +1885,8 @@ private fun SegmentView(
     theme: PaperTheme,
     flashAnchor: String?,
     flashSpans: List<TextSpan> = emptyList(),
-    flashNonce: Int
+    flashNonce: Int,
+    bookAnnotation: BookAnnotationContext? = null
 ) {
     val spanHit = flashSpans.firstOrNull { span ->
         span.anchor == segment.anchor &&
@@ -1720,6 +1965,29 @@ private fun SegmentView(
     }
     val blockHighlightModifier = if (hasRange) Modifier else highlightModifier
 
+    val penMode = LocalPenMode.current
+    val textMarkController = LocalTextMarkController.current
+    val segmentMarks = remember(bookAnnotation, segment) {
+        mapBlockMarks(
+            marks = bookAnnotation?.marks.orEmpty(),
+            blockIndex = segment.blockIndex,
+            blockOffset = segment.blockOffset,
+            length = segment.text.length
+        )
+    }
+    val selectable = !penMode && textMarkController != null && bookAnnotation != null
+    val selectionAnchor = segment.anchor ?: ""
+    val markModifier = Modifier.fillMaxWidth().then(blockHighlightModifier)
+    val textMarkParams = TextMarkParams(
+        marks = segmentMarks,
+        selectable = selectable,
+        selectionScope = AnnotationScope.BOOK,
+        selectionTargetId = bookAnnotation?.bookId,
+        selectionAnchor = selectionAnchor,
+        selectionBlockIndex = segment.blockIndex,
+        blockOffset = segment.blockOffset
+    )
+
     Box(Modifier.fillMaxWidth().padding(top = gap)) {
         when (segment.kind) {
             SegmentKind.BULLET, SegmentKind.ORDERED -> {
@@ -1732,10 +2000,11 @@ private fun SegmentView(
                         modifier = Modifier.width(22.dp),
                         style = markerStyle
                     )
-                    BasicText(
+                    SegmentText(
                         text = contentText,
+                        style = style,
                         modifier = Modifier.weight(1f),
-                        style = style
+                        params = textMarkParams
                     )
                 }
             }
@@ -1755,22 +2024,123 @@ private fun SegmentView(
                             .background(theme.accent.copy(alpha = 0.55f))
                     )
                     Spacer(Modifier.width(11.dp))
-                    BasicText(
+                    SegmentText(
                         text = contentText,
+                        style = style,
                         modifier = Modifier.weight(1f),
-                        style = style
+                        params = textMarkParams
                     )
                 }
             }
 
             else -> {
-                BasicText(
+                SegmentText(
                     text = contentText,
-                    modifier = Modifier.fillMaxWidth().then(blockHighlightModifier),
-                    style = style
+                    style = style,
+                    modifier = markModifier,
+                    params = textMarkParams
                 )
             }
         }
+    }
+}
+
+/** 段落文本标注参数 */
+private data class TextMarkParams(
+    val marks: List<TextMarkUi>,
+    val selectable: Boolean,
+    val selectionScope: String,
+    val selectionTargetId: String?,
+    val selectionAnchor: String,
+    val selectionBlockIndex: Int,
+    val blockOffset: Int
+)
+
+@Composable
+private fun SegmentText(
+    text: AnnotatedString,
+    style: TextStyle,
+    modifier: Modifier,
+    params: TextMarkParams
+) {
+    MarkedText(
+        text = text,
+        style = style,
+        modifier = modifier,
+        marks = params.marks,
+        selectable = params.selectable,
+        selectionScope = params.selectionScope,
+        selectionTargetId = params.selectionTargetId,
+        selectionAnchor = params.selectionAnchor,
+        selectionBlockIndex = params.selectionBlockIndex,
+        blockOffset = params.blockOffset
+    )
+}
+
+@Composable
+private fun ReaderPenToggleButton(
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    val haptics = rememberHaptics()
+    Box(
+        modifier = Modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .background(if (active) Color(0xFFD3924A) else Color.Transparent)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        BasicText(
+            text = "笔",
+            style = TextStyle(
+                fontFamily = AppFont,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (active) ChromeDark else Color.White
+            )
+        )
+    }
+}
+
+@Composable
+private fun ReaderPdfToggleButton(
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    val haptics = rememberHaptics()
+    val shape = RoundedCornerShape(9.dp)
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(shape)
+            .background(if (active) Blue else Color.Transparent)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        BasicText(
+            text = "PDF",
+            style = TextStyle(
+                fontFamily = AppFont,
+                fontSize = 11.sp,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                color = if (active) Color.White else Color.White.copy(alpha = 0.62f)
+            )
+        )
     }
 }
 

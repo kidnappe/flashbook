@@ -71,13 +71,26 @@ enum class TocMode(val label: String) {
 private fun chapterOf(card: Card): String {
     val parts = card.chapter.trim().split(Regex("\\s+"))
     val first = parts.firstOrNull().orEmpty()
-    return if (first.startsWith("第") || first == "导论") first else card.chapter.ifBlank { "未分章" }
+    return if (first.startsWith("第") || first == "导论" || first == "总论") first else card.chapter.ifBlank { "未分章" }
 }
 
 private fun sectionOf(card: Card): String {
     val parts = card.chapter.trim().split(Regex("\\s+"))
     return if (parts.size > 1) parts.drop(1).joinToString(" ") else ""
 }
+
+/** 卡片 id 的章-节-序号排序键，用于目录按教材顺序稳定排序。 */
+private fun cardIdOrder(id: String): String {
+    val m = Regex("-(\\d+)-(\\d+)-(\\d+)$").find(id) ?: return "999-999-999"
+    return listOf(
+        m.groupValues[1].toIntOrNull() ?: 999,
+        m.groupValues[2].toIntOrNull() ?: 999,
+        m.groupValues[3].toIntOrNull() ?: 999
+    ).joinToString("-") { it.toString().padStart(3, '0') }
+}
+
+private fun minCardOrder(items: List<Pair<Int, Card>>): String =
+    items.minOfOrNull { cardIdOrder(it.second.id) } ?: "999-999-999"
 
 @Composable
 fun CardTocDrawer(
@@ -165,7 +178,11 @@ fun CardTocDrawer(
                 mode == TocMode.REVIEW -> reviewItems
                 else -> previewItems
             }
-            val grouped = remember(items) { items.groupBy { chapterOf(it.second) } }
+            val grouped = remember(items) {
+                items.groupBy { chapterOf(it.second) }
+                    .toList()
+                    .sortedBy { (_, list) -> minCardOrder(list) }
+            }
             fun selectCard(index: Int, card: Card) {
                 haptics.snap()
                 when {
@@ -362,7 +379,10 @@ fun CardTocDrawer(
                                     )
                                 )
                             }
-                            chapterCards.groupBy { sectionOf(it.second) }.forEach { (section, sectionCards) ->
+                            chapterCards.groupBy { sectionOf(it.second) }
+                                .toList()
+                                .sortedBy { (_, list) -> minCardOrder(list) }
+                                .forEach { (section, sectionCards) ->
                                 if (section.isNotBlank()) {
                                     item(key = "sec-$chapter-$section") {
                                         BasicText(
@@ -383,7 +403,7 @@ fun CardTocDrawer(
                                     }
                                 }
                                 items(
-                                    items = sectionCards,
+                                    items = sectionCards.sortedBy { cardIdOrder(it.second.id) },
                                     key = {
                                         val prefix = when {
                                             bookmarksOnly -> "b"

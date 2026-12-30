@@ -120,91 +120,96 @@ class KnowledgeGraph(
 object KnowledgeRepository {
     fun load(context: Context): KnowledgeGraph {
         val store = com.flashcard.app.core.content.ContentStore.get(context)
-        val conceptsText = store.readText("concepts.json")
-        val conceptsArray = JSONObject(conceptsText).optJSONArray("concepts")
         val concepts = LinkedHashMap<String, Concept>()
-        if (conceptsArray != null) {
-            for (i in 0 until conceptsArray.length()) {
-                val obj = conceptsArray.optJSONObject(i) ?: continue
-                val id = obj.optString("id")
-                if (id.isEmpty()) continue
-                val aliasesArray = obj.optJSONArray("aliases")
-                val aliases = if (aliasesArray != null) {
-                    List(aliasesArray.length()) { idx -> aliasesArray.optString(idx) }
-                        .filter { it.isNotBlank() }
-                } else {
-                    emptyList()
-                }
-                val anchorsArray = obj.optJSONArray("anchors")
-                val anchors = if (anchorsArray != null) {
-                    List(anchorsArray.length()) { idx -> anchorsArray.optString(idx) }
-                        .filter { it.isNotBlank() }
-                } else {
-                    emptyList()
-                }
-                concepts[id] = Concept(
-                    id = id,
-                    name = obj.optString("name"),
-                    kind = obj.optString("kind", "概念"),
-                    aliases = aliases,
-                    chapter = obj.optString("chapter"),
-                    section = obj.optString("section"),
-                    summary = obj.optString("summary"),
-                    page = obj.optString("page"),
-                    anchors = anchors,
-                    bookId = obj.optString("bookId"),
-                    examScope = obj.optBoolean("examScope", false)
-                )
-            }
-        }
-
-        val relationsText = store.readText("relations.json")
-        val edgesArray = JSONObject(relationsText).optJSONArray("edges")
-        val edges = if (edgesArray != null) {
-            List(edgesArray.length()) { i ->
-                val obj = edgesArray.optJSONObject(i) ?: JSONObject()
-                val spansArray = obj.optJSONArray("spans")
-                val spans = if (spansArray != null) {
-                    List(spansArray.length()) { idx ->
-                        val s = spansArray.optJSONObject(idx) ?: JSONObject()
-                        TextSpan(
-                            anchor = s.optString("anchor"),
-                            start = s.optInt("start"),
-                            end = s.optInt("end")
-                        )
-                    }.filter { it.anchor.isNotEmpty() && it.end > it.start }
-                } else {
-                    emptyList()
-                }
-                RelationEdge(
-                    from = obj.optString("from"),
-                    to = obj.optString("to"),
-                    type = obj.optString("type"),
-                    evidence = obj.optString("evidence"),
-                    tier = obj.optString("tier"),
-                    description = obj.optString("description"),
-                    spans = spans
-                )
-            }.filter { it.from.isNotEmpty() && it.to.isNotEmpty() }
-        } else {
-            emptyList()
-        }
-
-        val cardsText = store.readText("cards.json")
-        val cardsArray = JSONObject(cardsText).optJSONArray("cards")
+        val edges = mutableListOf<RelationEdge>()
         val conceptIdsByCard = LinkedHashMap<String, List<String>>()
         val cardIdsByConcept = LinkedHashMap<String, MutableList<String>>()
-        if (cardsArray != null) {
-            for (i in 0 until cardsArray.length()) {
-                val obj = cardsArray.optJSONObject(i) ?: continue
-                val cardId = obj.optString("id")
-                val idsArray = obj.optJSONArray("conceptIds") ?: continue
-                val ids = List(idsArray.length()) { idx -> idsArray.optString(idx) }
-                    .filter { it.isNotBlank() }
-                if (cardId.isEmpty() || ids.isEmpty()) continue
-                conceptIdsByCard[cardId] = ids
-                for (conceptId in ids) {
-                    cardIdsByConcept.getOrPut(conceptId) { mutableListOf() }.add(cardId)
+
+        for (book in BooksRepository.load(context)) {
+            val base = "books/${book.id}"
+
+            val conceptsRaw = store.readTextOrNull("$base/concepts.json")
+            val conceptsArray = conceptsRaw?.let { runCatching { JSONObject(it).optJSONArray("concepts") }.getOrNull() }
+            if (conceptsArray != null) {
+                for (i in 0 until conceptsArray.length()) {
+                    val obj = conceptsArray.optJSONObject(i) ?: continue
+                    val id = obj.optString("id")
+                    if (id.isEmpty()) continue
+                    val aliasesArray = obj.optJSONArray("aliases")
+                    val aliases = if (aliasesArray != null) {
+                        List(aliasesArray.length()) { idx -> aliasesArray.optString(idx) }
+                            .filter { it.isNotBlank() }
+                    } else {
+                        emptyList()
+                    }
+                    val anchorsArray = obj.optJSONArray("anchors")
+                    val anchors = if (anchorsArray != null) {
+                        List(anchorsArray.length()) { idx -> anchorsArray.optString(idx) }
+                            .filter { it.isNotBlank() }
+                    } else {
+                        emptyList()
+                    }
+                    concepts[id] = Concept(
+                        id = id,
+                        name = obj.optString("name"),
+                        kind = obj.optString("kind", "概念"),
+                        aliases = aliases,
+                        chapter = obj.optString("chapter"),
+                        section = obj.optString("section"),
+                        summary = obj.optString("summary"),
+                        page = obj.optString("page"),
+                        anchors = anchors,
+                        bookId = obj.optString("bookId"),
+                        examScope = obj.optBoolean("examScope", false)
+                    )
+                }
+            }
+
+            val relationsRaw = store.readTextOrNull("$base/relations.json")
+            val edgesArray = relationsRaw?.let { runCatching { JSONObject(it).optJSONArray("edges") }.getOrNull() }
+            if (edgesArray != null) {
+                for (i in 0 until edgesArray.length()) {
+                    val obj = edgesArray.optJSONObject(i) ?: continue
+                    val spansArray = obj.optJSONArray("spans")
+                    val spans = if (spansArray != null) {
+                        List(spansArray.length()) { idx ->
+                            val s = spansArray.optJSONObject(idx) ?: JSONObject()
+                            TextSpan(
+                                anchor = s.optString("anchor"),
+                                start = s.optInt("start"),
+                                end = s.optInt("end")
+                            )
+                        }.filter { it.anchor.isNotEmpty() && it.end > it.start }
+                    } else {
+                        emptyList()
+                    }
+                    val edge = RelationEdge(
+                        from = obj.optString("from"),
+                        to = obj.optString("to"),
+                        type = obj.optString("type"),
+                        evidence = obj.optString("evidence"),
+                        tier = obj.optString("tier"),
+                        description = obj.optString("description"),
+                        spans = spans
+                    )
+                    if (edge.from.isNotEmpty() && edge.to.isNotEmpty()) edges.add(edge)
+                }
+            }
+
+            val cardsRaw = store.readTextOrNull("$base/cards.json")
+            val cardsArray = cardsRaw?.let { runCatching { JSONObject(it).optJSONArray("cards") }.getOrNull() }
+            if (cardsArray != null) {
+                for (i in 0 until cardsArray.length()) {
+                    val obj = cardsArray.optJSONObject(i) ?: continue
+                    val cardId = obj.optString("id")
+                    val idsArray = obj.optJSONArray("conceptIds") ?: continue
+                    val ids = List(idsArray.length()) { idx -> idsArray.optString(idx) }
+                        .filter { it.isNotBlank() }
+                    if (cardId.isEmpty() || ids.isEmpty()) continue
+                    conceptIdsByCard[cardId] = ids
+                    for (conceptId in ids) {
+                        cardIdsByConcept.getOrPut(conceptId) { mutableListOf() }.add(cardId)
+                    }
                 }
             }
         }

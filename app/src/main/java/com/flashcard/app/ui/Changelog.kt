@@ -15,6 +15,45 @@ data class ChangelogRelease(
 /** 应用更新日志，按版本倒序排列，展示在设置页“关于 → 更新日志” */
 val AppChangelog: List<ChangelogRelease> = listOf(
     ChangelogRelease(
+        version = "2.0",
+        date = "2026-12-31",
+        title = "内容包、笔迹标注、习题与 PDF 阅读",
+        sections = listOf(
+            ChangelogSection(
+                "内容与同步",
+                listOf(
+                    "内容包升级为 schema 3：每本书独立目录与版本校验，支持单书导入、删除和书架排序",
+                    "支持按书目版本自动升级内置内容，保留本地书籍删除状态",
+                    "同步新增局域网发现与双向合并，笔迹和文本标记纳入同步"
+                )
+            ),
+            ChangelogSection(
+                "卡片与学习",
+                listOf(
+                    "新增笔模式：支持多种笔刷、粗细颜色、橡皮擦与文本荧光/横线/圈选标记",
+                    "新增课后题、客观题、学习通、计算题与考点/论述题页面",
+                    "卡片页与社会学课后题页支持「考」字筛选并持久化",
+                    "新增考试相关入口与多套卡片皮肤"
+                )
+            ),
+            ChangelogSection(
+                "PDF 阅读",
+                listOf(
+                    "社会学教材 PDF 迁入内容包，卡片与概念可跳转到对应文段并高亮闪烁",
+                    "阅读模式新增 PDF 开关，支持文段定位、页码记忆与双指缩放平移"
+                )
+            ),
+            ChangelogSection(
+                "体验优化",
+                listOf(
+                    "修复层叠封面切换时新旧卡片层级跳变，优化卡片旋转与书架动画",
+                    "收藏、考试相关小组件与目录抽屉交互优化",
+                    "设置页文案精简，仅保留必要名称、当前值与选项标签"
+                )
+            )
+        )
+    ),
+    ChangelogRelease(
         version = "1.8",
         date = "2026-12-25",
         title = "关于页改版与 GitHub 更新日志",

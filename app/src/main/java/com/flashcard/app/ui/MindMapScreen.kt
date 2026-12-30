@@ -356,7 +356,7 @@ fun MindMapScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppBg)
+            .skinBackdrop(LocalCardSkin.current)
             .statusBarsPadding()
     ) {
         Row(

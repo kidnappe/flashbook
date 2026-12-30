@@ -30,6 +30,7 @@ class LanDiscovery(context: Context) {
     private var advertisedPort: Int = -1
     private val resolving = AtomicBoolean(false)
     private val pending = ArrayDeque<NsdServiceInfo>()
+    @Volatile
     private var onFound: ((Peer) -> Unit)? = null
 
     @Volatile
@@ -138,6 +139,7 @@ class LanDiscovery(context: Context) {
 
     fun stopDiscover() {
         stopUdpDiscover()
+        onFound = null
         val manager = nsd ?: return
         discoveryListener?.let { runCatching { manager.stopServiceDiscovery(it) } }
         discoveryListener = null
@@ -152,22 +154,62 @@ class LanDiscovery(context: Context) {
             DatagramSocket(null).apply {
                 reuseAddress = true
                 broadcast = true
+                soTimeout = 300
                 bind(InetSocketAddress(DISCOVERY_PORT))
             }
         }.getOrNull() ?: return
         udpResponder = socket
         udpAdvertiseRunning = true
+        val payload = "$PING_PREFIX$name|$port".toByteArray(Charsets.UTF_8)
         val thread = Thread({
             val buf = ByteArray(256)
+            val broadcastTargets = broadcastTargets()
+            val unicastTargets = subnetHostTargets()
+            // 主动向局域网广播本机信息：不依赖对端回包，任何正在发现的设备都能直接收到
+            val notified = HashMap<String, Long>()
+            var lastBroadcast = 0L
+            var lastSweep = 0L
             while (udpAdvertiseRunning) {
+                val now = System.currentTimeMillis()
+                if (now - lastBroadcast >= 700L) {
+                    lastBroadcast = now
+                    for (addr in broadcastTargets) {
+                        runCatching {
+                            socket.send(DatagramPacket(payload, payload.size, addr, DISCOVERY_PORT))
+                        }
+                    }
+                }
+                if (now - lastSweep >= 1_600L) {
+                    lastSweep = now
+                    for (addr in unicastTargets) {
+                        runCatching {
+                            socket.send(DatagramPacket(payload, payload.size, addr, DISCOVERY_PORT))
+                        }
+                    }
+                }
                 try {
                     val packet = DatagramPacket(buf, buf.size)
                     socket.receive(packet)
                     val text = String(packet.data, packet.offset, packet.length, Charsets.UTF_8)
-                    if (text == DISCOVER_REQUEST) {
+                    if (text.startsWith(PING_PREFIX)) {
+                        val peer = parsePeerPayload(text, PING_PREFIX)
+                        val host = packet.address?.hostAddress.orEmpty()
+                        if (peer != null && host.isNotEmpty() && !isSelfName(peer.first)) {
+                            val found = Peer(peer.first, host, peer.second)
+                            val last = notified[found.name] ?: 0L
+                            if (now - last >= 1_000L) {
+                                notified[found.name] = now
+                                Log.i(TAG, "udp peer found ${found.name} @ ${found.host}:${found.port}")
+                                onFound?.invoke(found)
+                            }
+                        }
+                    } else if (text == DISCOVER_REQUEST) {
                         val reply = "$REPLY_PREFIX$name|$port".toByteArray(Charsets.UTF_8)
-                        socket.send(DatagramPacket(reply, reply.size, packet.address, packet.port))
+                        runCatching {
+                            socket.send(DatagramPacket(reply, reply.size, packet.address, packet.port))
+                        }
                     }
+                } catch (_: SocketTimeoutException) {
                 } catch (_: Exception) {
                     if (!udpAdvertiseRunning) break
                 }
@@ -188,7 +230,15 @@ class LanDiscovery(context: Context) {
 
     private fun startUdpDiscover(onFound: (Peer) -> Unit, extraHosts: List<String>) {
         stopUdpDiscover()
+        // 固定回包端口：部分新系统对临时端口的外部入站 UDP 限制更严，固定监听端口回包更稳
         val socket = runCatching {
+            DatagramSocket(null).apply {
+                reuseAddress = true
+                broadcast = true
+                soTimeout = 300
+                bind(InetSocketAddress(DISCOVERY_REPLY_PORT))
+            }
+        }.getOrNull() ?: runCatching {
             DatagramSocket().apply {
                 broadcast = true
                 soTimeout = 300
@@ -199,8 +249,12 @@ class LanDiscovery(context: Context) {
         val selfName = advertisedName
         val selfPort = advertisedPort
         val callback = onFound
+        val request = if (selfName != null && selfPort > 0) {
+            "$PING_PREFIX$selfName|$selfPort".toByteArray(Charsets.UTF_8)
+        } else {
+            DISCOVER_REQUEST.toByteArray(Charsets.UTF_8)
+        }
         val thread = Thread({
-            val request = DISCOVER_REQUEST.toByteArray(Charsets.UTF_8)
             val broadcastTargets = broadcastTargets()
             val unicastTargets = LinkedHashSet<InetAddress>()
             unicastTargets.addAll(subnetHostTargets())
@@ -345,7 +399,23 @@ class LanDiscovery(context: Context) {
         private const val TAG = "FlashSync"
         const val SERVICE_TYPE = "_flashcard._tcp."
         private const val DISCOVERY_PORT = 47823
+        private const val DISCOVERY_REPLY_PORT = 47824
         private const val DISCOVER_REQUEST = "FC_DISCOVER_V1"
         private const val REPLY_PREFIX = "FC_HERE_V1|"
+        private const val PING_PREFIX = "FC_PING_V1|"
+    }
+
+    private fun parsePeerPayload(text: String, prefix: String): Pair<String, Int>? {
+        val rest = text.removePrefix(prefix)
+        val sep = rest.lastIndexOf('|')
+        if (sep <= 0) return null
+        val name = rest.substring(0, sep)
+        val port = rest.substring(sep + 1).toIntOrNull() ?: return null
+        return name to port
+    }
+
+    private fun isSelfName(name: String): Boolean {
+        val self = advertisedName ?: return false
+        return name == self || name.startsWith("$self (")
     }
 }

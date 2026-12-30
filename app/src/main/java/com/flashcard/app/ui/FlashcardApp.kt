@@ -17,6 +17,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -43,7 +46,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -59,8 +69,10 @@ import com.flashcard.app.core.fsrs.Rating
 import com.flashcard.app.model.Book
 import com.flashcard.app.model.BooksRepository
 import com.flashcard.app.model.Card
+import com.flashcard.app.model.ExerciseRepository
 import com.flashcard.app.model.KnowledgeNode
 import com.flashcard.app.model.KnowledgeRepository
+import com.flashcard.app.model.ObjectiveRepository
 import com.flashcard.app.model.TextSpan
 import org.json.JSONArray
 import org.json.JSONObject
@@ -117,9 +129,11 @@ private fun writeIdSet(meta: MetaDao, key: String, ids: Set<String>) {
 
 private class SwipeState {
     var snapJob: Job? = null
+    var snapGeneration: Int = 0
     var snapTarget: Int = 0
     var dragOrigin: Int = 0
     var dragBase: Float = 0f
+    var dragStartVisual: Float = 0f
     var interruptedSnap: Boolean = false
 }
 
@@ -134,6 +148,16 @@ private sealed interface AppScreen {
     ) : AppScreen
 }
 
+private data class SearchCardOrigin(
+    val screen: AppScreen,
+    val bookId: String,
+    val previewMode: Boolean,
+    val previewQueueIds: List<String>,
+    val reviewQueueIds: List<String>,
+    val index: Int,
+    val waitingDue: Long?
+)
+
 @Composable
 fun FlashcardApp(kernel: AppKernel) {
     val contentRevision by kernel.contentRevision.collectAsState()
@@ -142,7 +166,9 @@ fun FlashcardApp(kernel: AppKernel) {
     if (allCards.isEmpty()) return
     val context = LocalContext.current
     val haptics = rememberHaptics()
-    val books = remember { BooksRepository.load(context) }
+    val books = remember(contentRevision) { BooksRepository.load(context) }
+    val allExercises = remember(contentRevision) { ExerciseRepository.load(context) }
+    val allObjectives = remember(contentRevision) { ObjectiveRepository.load(context) }
     val knowledge = remember(contentRevision) { KnowledgeRepository.load(context) }
     val review = kernel.review
     var destroyedIds by remember { mutableStateOf(readIdSet(meta, KEY_DESTROYED_CARDS)) }
@@ -218,6 +244,7 @@ fun FlashcardApp(kernel: AppKernel) {
     var readerReturn by remember { mutableStateOf<AppScreen>(AppScreen.Review) }
     var readerRequest by remember { mutableStateOf<ReaderRequest?>(null) }
     var readerContentReady by remember { mutableStateOf(false) }
+    var readerPdfPrefsRevision by remember { mutableIntStateOf(0) }
     var reviewReturn by remember { mutableStateOf<AppScreen?>(null) }
 
     var shelfOpenMode by remember {
@@ -229,6 +256,20 @@ fun FlashcardApp(kernel: AppKernel) {
     var cardSizeLevel by remember {
         mutableStateOf(CardSizeLevel.fromId(meta.get("ui.card_size_level")))
     }
+    val initialSkin = remember {
+        val storedSkin = meta.get("ui.skin")
+        if (storedSkin == null) {
+            AppSkin.migrateLegacy(meta.get("ui.card_skin"))
+        } else {
+            storedSkin to (meta.get("ui.acid_palette") ?: "acid")
+        }
+    }
+    var skinId by remember { mutableStateOf(initialSkin.first) }
+    var acidPaletteId by remember { mutableStateOf(initialSkin.second) }
+    val acidPalette = AppSkin.holoPalette(acidPaletteId)
+    val cardSkin = if (skinId == AppSkin.HOLO_ID) acidPalette else CardSkin.Classic
+    // 皮肤（原版 / 酸性全息）+ 配色同时驱动全局外壳与卡片外壳
+    SideEffect { activeAppSkin = cardSkin }
     var hapticLevel by remember {
         mutableStateOf(HapticLevel.fromId(meta.get("ui.haptic_level")))
     }
@@ -277,6 +318,7 @@ fun FlashcardApp(kernel: AppKernel) {
     }
     val position = remember { Animatable(initialCardIndex.toFloat(), Float.VectorConverter) }
     var dragSlides by remember { mutableFloatStateOf(0f) }
+    var carouselSnapping by remember { mutableStateOf(false) }
     // 逻辑索引只在落位/跳转时更新，避免拖动过程中触发整页重组
     var committedIndex by remember { mutableIntStateOf(initialCardIndex) }
     val swipe = remember { SwipeState() }
@@ -289,6 +331,7 @@ fun FlashcardApp(kernel: AppKernel) {
     val queueIds = if (previewMode) previewQueueIds else reviewQueueIds
     var tocOpen by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
+    var examDocId by remember { mutableStateOf<String?>(null) }
     var searchFlash by remember { mutableStateOf<SearchFlash?>(null) }
     var waitingDue by remember {
         mutableStateOf(
@@ -307,6 +350,12 @@ fun FlashcardApp(kernel: AppKernel) {
     var syncOpen by remember { mutableStateOf(false) }
     var favoriteOpen by remember { mutableStateOf(false) }
     var favoriteInitialBookId by remember { mutableStateOf(currentBookId) }
+    var exerciseOpen by remember { mutableStateOf(false) }
+    var exerciseBookId by remember { mutableStateOf(currentBookId) }
+    var exerciseReturn by remember { mutableStateOf(false) }
+    var searchReturn by remember { mutableStateOf(false) }
+    var searchCardOrigin by remember { mutableStateOf<SearchCardOrigin?>(null) }
+    var exerciseAnimateIn by remember { mutableStateOf(true) }
     var mindMapOpen by remember { mutableStateOf(false) }
     var undoDestroyedId by remember { mutableStateOf<String?>(null) }
     var lastShelfBackAt by remember { mutableLongStateOf(0L) }
@@ -349,8 +398,10 @@ fun FlashcardApp(kernel: AppKernel) {
     }
 
     fun cancelSnap() {
+        swipe.snapGeneration++
         swipe.snapJob?.cancel()
         swipe.snapJob = null
+        carouselSnapping = false
     }
 
     fun snapTo(target: Int) {
@@ -359,24 +410,33 @@ fun FlashcardApp(kernel: AppKernel) {
         cancelSnap()
         committedIndex = target
         swipe.snapTarget = target
+        val generation = swipe.snapGeneration
+        carouselSnapping = true
         swipe.snapJob = scope.launch {
-            // 位置与拖拽偏移用同一弹簧同时收敛，避免松手瞬间跳变；
-            // 被新手势打断时协程被取消，dragSlides 保留当前值供下一次拖动接着走
-            if (dragStart == 0f) {
-                position.animateTo(target.toFloat(), spec)
-            } else {
-                coroutineScope {
-                    launch { position.animateTo(target.toFloat(), spec) }
-                    launch {
-                        animate(
-                            initialValue = dragStart,
-                            targetValue = 0f,
-                            animationSpec = spec
-                        ) { value, _ -> dragSlides = value }
+            try {
+                // 位置与拖拽偏移用同一弹簧同时收敛，避免松手瞬间跳变；
+                // 动画期间锁定手势，保证每次切换完整播完
+                if (dragStart == 0f) {
+                    position.animateTo(target.toFloat(), spec)
+                } else {
+                    coroutineScope {
+                        launch { position.animateTo(target.toFloat(), spec) }
+                        launch {
+                            animate(
+                                initialValue = dragStart,
+                                targetValue = 0f,
+                                animationSpec = spec
+                            ) { value, _ -> dragSlides = value }
+                        }
                     }
                 }
+            } finally {
+                if (swipe.snapGeneration == generation) {
+                    dragSlides = 0f
+                    carouselSnapping = false
+                    swipe.snapJob = null
+                }
             }
-            dragSlides = 0f
         }
     }
 
@@ -389,19 +449,29 @@ fun FlashcardApp(kernel: AppKernel) {
     }
 
     fun beginSwipe() {
-        // 记录被中断吸附动画的目标，作为本次拖动的基准卡
+        // 记录被中断吸附动画的目标与当前视觉位置，避免打断后继续拖动多跳一张
         val running = swipe.snapJob?.isActive == true
         swipe.interruptedSnap = running
-        swipe.dragOrigin = if (running) swipe.snapTarget else position.value.roundToInt()
+        val visual = position.value + dragSlides
+        swipe.dragStartVisual = visual
+        swipe.dragOrigin = if (running) swipe.snapTarget else visual.roundToInt()
         swipe.dragBase = dragSlides
         cancelSnap()
     }
 
     fun endSwipe(direction: Int, visual: Float) {
-        val target = when (direction) {
-            1 -> swipe.dragOrigin + 1
-            -1 -> swipe.dragOrigin - 1
-            else -> if (swipe.interruptedSnap) swipe.dragOrigin else visual.roundToInt()
+        val target = if (swipe.interruptedSnap) {
+            when {
+                direction == 0 -> swipe.snapTarget
+                (swipe.snapTarget - swipe.dragStartVisual) * direction > 0f -> swipe.snapTarget
+                else -> visual.roundToInt()
+            }
+        } else {
+            when (direction) {
+                1 -> swipe.dragOrigin + 1
+                -1 -> swipe.dragOrigin - 1
+                else -> visual.roundToInt()
+            }
         }
         snapTo(target)
     }
@@ -924,10 +994,13 @@ fun FlashcardApp(kernel: AppKernel) {
             settingsOpen ||
             syncOpen ||
             favoriteOpen ||
+            examDocId != null ||
             tocOpen ||
             searchOpen ||
             screen !is AppScreen.Review ||
-            reviewReturn != null
+            reviewReturn != null ||
+            exerciseReturn ||
+            searchReturn
     ) {
         when {
             readerRequest != null -> readerRequest = null
@@ -935,12 +1008,48 @@ fun FlashcardApp(kernel: AppKernel) {
             syncOpen -> syncOpen = false
             settingsOpen -> settingsOpen = false
             favoriteOpen -> favoriteOpen = false
+            examDocId != null -> examDocId = null
             tocOpen -> tocOpen = false
             searchOpen -> searchOpen = false
             screen is AppScreen.Reader -> screen = readerReturn
             screen is AppScreen.Review -> {
-                screen = reviewReturn ?: AppScreen.Shelf
-                reviewReturn = null
+                if (exerciseReturn) {
+                    exerciseReturn = false
+                    reviewReturn = null
+                    screen = AppScreen.Shelf
+                    // 返回习题页时直接显示，避免书架闪现一帧
+                    exerciseAnimateIn = false
+                    exerciseOpen = true
+                } else if (searchReturn) {
+                    searchReturn = false
+                    val origin = searchCardOrigin
+                    searchCardOrigin = null
+                    reviewReturn = null
+                    tocOpen = false
+                    searchFlash = null
+                    if (origin != null && origin.screen is AppScreen.Review) {
+                        if (origin.bookId != currentBookId) {
+                            currentBookId = origin.bookId
+                            meta.put("ui.current_book_id", origin.bookId)
+                        }
+                        previewMode = origin.previewMode
+                        previewQueueIds = origin.previewQueueIds
+                        reviewQueueIds = origin.reviewQueueIds
+                        waitingDue = origin.waitingDue
+                        flippedIndex = null
+                        jumpPosition(origin.index)
+                        val now = System.currentTimeMillis()
+                        nowTick = now
+                        refreshStats(origin.bookId, now)
+                        screen = AppScreen.Review
+                    } else {
+                        screen = AppScreen.Shelf
+                    }
+                    searchOpen = true
+                } else {
+                    screen = reviewReturn ?: AppScreen.Shelf
+                    reviewReturn = null
+                }
             }
             screen is AppScreen.Shelf -> {
                 if (reviewReturn != null) {
@@ -959,7 +1068,35 @@ fun FlashcardApp(kernel: AppKernel) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(AppBg)) {
+    // 标注能力：仅大屏平板启用笔模式；文本标注在所有设备可用
+    val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
+    var penModePref by remember { mutableStateOf(meta.get("ui.pen_mode") == "1") }
+    val penMode = isTablet && penModePref
+    // 显示笔迹：平板始终显示（关闭笔模式后仅保留显示）；手机由「显示笔迹」开关控制同步来的笔迹显隐
+    var showInkPref by remember { mutableStateOf(meta.get("ui.show_ink") != "0") }
+    val inkVisible = isTablet || showInkPref
+    val penSession = remember(kernel) { PenSession(kernel.annotations) }
+    val textMarkController = remember(kernel) { TextMarkController(kernel.annotations) }
+    val density = LocalDensity.current
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    var penBarSize by remember { mutableStateOf(IntSize.Zero) }
+    var penBarPos by remember { mutableStateOf<Offset?>(null) }
+
+    CompositionLocalProvider(
+        LocalIsTablet provides isTablet,
+        LocalPenMode provides penMode,
+        LocalInkVisible provides inkVisible,
+        LocalAnnotationStore provides kernel.annotations,
+        LocalPenSession provides penSession,
+        LocalTextMarkController provides textMarkController,
+        LocalCardSkin provides cardSkin
+    ) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(if (screen is AppScreen.Shelf) AppBg else StageBg)
+            .onSizeChanged { rootSize = it }
+    ) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             val centerCard = queueCards.getOrNull(centerIndex)
             val tocSubtitle = when {
@@ -999,6 +1136,20 @@ fun FlashcardApp(kernel: AppKernel) {
                     } else {
                         startSession(bookId = currentBookId)
                     }
+                },
+                penButton = if (isTablet && screen is AppScreen.Review) {
+                    {
+                        PenModeToggleButton(
+                            active = penMode,
+                            onClick = {
+                                val next = !penModePref
+                                penModePref = next
+                                meta.put("ui.pen_mode", if (next) "1" else "0")
+                            }
+                        )
+                    }
+                } else {
+                    null
                 }
             )
             Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -1042,7 +1193,7 @@ fun FlashcardApp(kernel: AppKernel) {
                         knowledge = knowledge,
                         onOpenNode = { node -> openKnowledgeNode(node) },
                         onOpenMindMap = { mindMapOpen = true },
-                        gesturesEnabled = !tocOpen && !settingsOpen && !mindMapOpen && !favoriteOpen && knowledgeStack.isEmpty(),
+                        gesturesEnabled = !tocOpen && !settingsOpen && !mindMapOpen && !favoriteOpen && knowledgeStack.isEmpty() && !carouselSnapping,
                         previewMode = previewMode,
                         bookmarkedIds = bookmarkedIds,
                         seenCounts = seenCounts,
@@ -1144,6 +1295,13 @@ fun FlashcardApp(kernel: AppKernel) {
                         favoriteInitialBookId = bookId
                         favoriteOpen = true
                     },
+                    exercises = allExercises,
+                    onOpenExercises = { bookId ->
+                        exerciseBookId = bookId
+                        exerciseAnimateIn = true
+                        exerciseOpen = true
+                    },
+                    onOpenExamDocs = { id -> examDocId = id },
                     onManualSync = {
                         kernel.syncCoordinator.startManualSync { msg ->
                             scope.launch {
@@ -1160,12 +1318,29 @@ fun FlashcardApp(kernel: AppKernel) {
             is AppScreen.Reader -> {
                 val book = books.firstOrNull { it.id == current.bookId }
                 if (book != null) {
+                    val readerPdfMode = remember(book.id, readerPdfPrefsRevision) {
+                        meta.get("ui.reader_pdf.${book.id}") == "1"
+                    }
                     ReaderScreen(
                         book = book,
                         anchor = current.anchor,
                         pageLabel = current.pageLabel,
                         spans = current.spans,
-                        onBack = { screen = readerReturn }
+                        onBack = { screen = readerReturn },
+                        penModeAvailable = isTablet,
+                        onTogglePenMode = {
+                            if (isTablet) {
+                                val next = !penModePref
+                                penModePref = next
+                                meta.put("ui.pen_mode", if (next) "1" else "0")
+                            }
+                        },
+                        pdfMode = readerPdfMode,
+                        onTogglePdfMode = {
+                            val next = meta.get("ui.reader_pdf.${book.id}") != "1"
+                            meta.put("ui.reader_pdf.${book.id}", if (next) "1" else "0")
+                            readerPdfPrefsRevision++
+                        }
                     )
                 }
             }
@@ -1188,6 +1363,26 @@ fun FlashcardApp(kernel: AppKernel) {
                 if (level != cardSizeLevel) {
                     cardSizeLevel = level
                     meta.put("ui.card_size_level", level.id)
+                }
+            },
+            skinId = skinId,
+            acidPalette = acidPalette,
+            cardSkin = cardSkin,
+            onSelectSkin = { newSkinId ->
+                if (newSkinId != skinId) {
+                    skinId = newSkinId
+                    activeAppSkin = if (newSkinId == AppSkin.HOLO_ID) acidPalette else CardSkin.Classic
+                    meta.put("ui.skin", newSkinId)
+                    meta.put("ui.acid_palette", acidPaletteId)
+                }
+            },
+            onSelectAcidPalette = { palette ->
+                if (palette.id != acidPaletteId || skinId != AppSkin.HOLO_ID) {
+                    acidPaletteId = palette.id
+                    skinId = AppSkin.HOLO_ID
+                    activeAppSkin = palette
+                    meta.put("ui.skin", AppSkin.HOLO_ID)
+                    meta.put("ui.acid_palette", palette.id)
                 }
             },
             hapticLevel = hapticLevel,
@@ -1232,6 +1427,20 @@ fun FlashcardApp(kernel: AppKernel) {
                 showSyncIndicator = next
                 meta.put("ui.sync_indicator", if (next) "1" else "0")
             },
+            penMode = penMode,
+            penModePref = penModePref,
+            penModeAvailable = isTablet,
+            onTogglePenMode = { next ->
+                if (isTablet) {
+                    penModePref = next
+                    meta.put("ui.pen_mode", if (next) "1" else "0")
+                }
+            },
+            showInk = showInkPref,
+            onToggleShowInk = { next ->
+                showInkPref = next
+                meta.put("ui.show_ink", if (next) "1" else "0")
+            },
             onOpenSync = {
                 syncOpen = true
             },
@@ -1269,6 +1478,39 @@ fun FlashcardApp(kernel: AppKernel) {
                 favoriteOpen = true
             },
             onDismiss = { tocOpen = false }
+        )
+
+        ExerciseScreen(
+            visible = exerciseOpen,
+            animateIn = exerciseAnimateIn,
+            book = books.firstOrNull { it.id == exerciseBookId } ?: currentBook,
+            exercises = allExercises,
+            objectives = allObjectives,
+            cardById = allCardById,
+            examOnly = examOnly,
+            examCardIds = examCardIds,
+            onToggleExamOnly = {
+                val next = !examOnly
+                examOnly = next
+                meta.put("ui.exam_only", if (next) "1" else "0")
+            },
+            onOpenCard = { card ->
+                exerciseOpen = false
+                exerciseReturn = true
+                searchReturn = false
+                searchCardOrigin = null
+                openCardFromSearch(card)
+            },
+            onClose = {
+                exerciseOpen = false
+                exerciseReturn = false
+            }
+        )
+
+        ExamDocsScreen(
+            visible = examDocId != null,
+            initialDocId = examDocId,
+            onClose = { examDocId = null }
         )
 
         FavoriteCardsScreen(
@@ -1341,14 +1583,41 @@ fun FlashcardApp(kernel: AppKernel) {
             visible = searchOpen,
             books = books,
             cards = cards,
-            onOpenBook = { book -> openBookFromSearch(book) },
-            onOpenCard = { card, field -> openCardFromSearch(card, field) },
+            onOpenBook = { book ->
+                searchReturn = true
+                searchCardOrigin = SearchCardOrigin(
+                    screen = screen,
+                    bookId = currentBookId,
+                    previewMode = previewMode,
+                    previewQueueIds = previewQueueIds,
+                    reviewQueueIds = reviewQueueIds,
+                    index = committedIndex,
+                    waitingDue = waitingDue
+                )
+                openBookFromSearch(book)
+            },
+            onOpenCard = { card, field ->
+                searchReturn = true
+                searchCardOrigin = SearchCardOrigin(
+                    screen = screen,
+                    bookId = currentBookId,
+                    previewMode = previewMode,
+                    previewQueueIds = previewQueueIds,
+                    reviewQueueIds = reviewQueueIds,
+                    index = committedIndex,
+                    waitingDue = waitingDue
+                )
+                openCardFromSearch(card, field)
+            },
             onDismiss = { searchOpen = false }
         )
 
         readerRequest?.let { req ->
             val book = books.firstOrNull { it.id == req.bookId } ?: currentBook
             if (book != null) {
+                val readerPdfMode = remember(book.id, readerPdfPrefsRevision) {
+                    meta.get("ui.reader_pdf.${book.id}") == "1"
+                }
                 val overlayAlpha by animateFloatAsState(
                     targetValue = if (readerContentReady) 1f else 0f,
                     animationSpec = tween(140),
@@ -1366,10 +1635,62 @@ fun FlashcardApp(kernel: AppKernel) {
                         spans = req.spans,
                         onBack = { readerRequest = null },
                         onReady = { readerContentReady = true },
-                        visible = readerContentReady
+                        visible = readerContentReady,
+                        penModeAvailable = isTablet,
+                        onTogglePenMode = {
+                            if (isTablet) {
+                                val next = !penModePref
+                                penModePref = next
+                                meta.put("ui.pen_mode", if (next) "1" else "0")
+                            }
+                        },
+                        pdfMode = readerPdfMode,
+                        onTogglePdfMode = {
+                            val next = meta.get("ui.reader_pdf.${book.id}") != "1"
+                            meta.put("ui.reader_pdf.${book.id}", if (next) "1" else "0")
+                            readerPdfPrefsRevision++
+                        }
                     )
                 }
             }
         }
+
+        // 笔模式竖向悬浮工具栏（仅平板开启笔模式且在卡片/阅读页时显示），可拖拽到页面任意位置
+        val showPenToolbar = penMode && !settingsOpen && !syncOpen && !favoriteOpen &&
+            !tocOpen && !searchOpen && !mindMapOpen && knowledgeStack.isEmpty() &&
+            (screen is AppScreen.Review || readerRequest != null)
+        if (showPenToolbar) {
+            val barDefaultX = (rootSize.width - penBarSize.width - with(density) { 12.dp.toPx() })
+                .coerceAtLeast(0f)
+            val barDefaultY = ((rootSize.height - penBarSize.height) / 2f).coerceAtLeast(0f)
+            val barX = (penBarPos?.x ?: barDefaultX)
+                .coerceIn(0f, (rootSize.width - penBarSize.width).coerceAtLeast(0).toFloat())
+            val barY = (penBarPos?.y ?: barDefaultY)
+                .coerceIn(0f, (rootSize.height - penBarSize.height).coerceAtLeast(0).toFloat())
+            PenToolbar(
+                session = penSession,
+                onDrag = { dx, dy ->
+                    val maxX = (rootSize.width - penBarSize.width).coerceAtLeast(0).toFloat()
+                    val maxY = (rootSize.height - penBarSize.height).coerceAtLeast(0).toFloat()
+                    penBarPos = Offset(
+                        (barX + dx).coerceIn(0f, maxX),
+                        (barY + dy).coerceIn(0f, maxY)
+                    )
+                },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset { IntOffset(barX.roundToInt(), barY.roundToInt()) }
+                    .onSizeChanged { penBarSize = it }
+            )
+        }
+        // 文本标注操作条：长按选字后出现（所有设备可用）
+        TextMarkActionBar(
+            controller = textMarkController,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = if (readerRequest != null) 108.dp else 132.dp)
+        )
+    }
     }
 }

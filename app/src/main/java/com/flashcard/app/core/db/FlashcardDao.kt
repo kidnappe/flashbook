@@ -27,6 +27,8 @@ class FlashcardDao(private val db: AppDatabase) {
                     put("source", card.source)
                     put("links_json", card.linksJson)
                     put("cloze_json", card.clozeJson)
+                    put("importance", card.importance)
+                    put("tags_json", card.tagsJson)
                     put("updated_at", now)
                 }
                 database.insertWithOnConflict(
@@ -81,7 +83,7 @@ class FlashcardDao(private val db: AppDatabase) {
             arrayOf(
                 "id", "title", "content", "prompt", "analysis", "kind",
                 "chapter", "page", "source", "book_id", "deck_id", "links_json",
-                "cloze_json"
+                "cloze_json", "importance", "tags_json"
             ),
             null,
             null,
@@ -103,7 +105,9 @@ class FlashcardDao(private val db: AppDatabase) {
                     bookId = cursor.getString(9),
                     deckId = cursor.getString(10),
                     linksJson = cursor.getString(11),
-                    clozeJson = cursor.getString(12)
+                    clozeJson = cursor.getString(12),
+                    importance = cursor.getString(13),
+                    tagsJson = cursor.getString(14)
                 )
             }
         }

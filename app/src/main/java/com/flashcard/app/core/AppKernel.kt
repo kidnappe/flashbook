@@ -1,7 +1,9 @@
 package com.flashcard.app.core
 
 import android.content.Context
+import com.flashcard.app.core.annotate.AnnotationStore
 import com.flashcard.app.core.content.ContentStore
+import com.flashcard.app.core.db.AnnotationDao
 import com.flashcard.app.core.db.AppDatabase
 import com.flashcard.app.core.db.FlashcardDao
 import com.flashcard.app.core.db.MetaDao
@@ -30,6 +32,7 @@ class AppKernel private constructor(context: Context) {
     val syncCoordinator: SyncCoordinator
     val oneDriveAuth: OneDriveAuth = OneDriveAuth(meta)
     val oneDrive: OneDriveClient = OneDriveClient(oneDriveAuth)
+    val annotations: AnnotationStore = AnnotationStore(AnnotationDao(database))
     val cards: List<Card>
 
     /** 内容包应用后变化，界面据此重新读取卡片与脑图 */
@@ -40,7 +43,7 @@ class AppKernel private constructor(context: Context) {
         deviceId = meta.get("device_id")
             ?: UUID.randomUUID().toString().also { meta.put("device_id", it) }
         review = ReviewRepository(database, meta)
-        sync = SyncEngine(SyncStore(database), content, meta)
+        sync = SyncEngine(SyncStore(database), content, meta, annotations)
         syncCoordinator = SyncCoordinator(context, sync, meta)
         cards = CardsRepository.load(context)
         sync.buildLocalSnapshot()

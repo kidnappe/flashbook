@@ -1,5 +1,7 @@
 package com.flashcard.app.core.sync
 
+import com.flashcard.app.core.annotate.AnnotationKind
+import com.flashcard.app.core.annotate.AnnotationRecord
 import com.flashcard.app.core.fsrs.FsrsEngine
 import com.flashcard.app.core.fsrs.FsrsParams
 import com.flashcard.app.core.review.ReviewLog
@@ -50,6 +52,28 @@ class SyncMergeTest {
         assertEquals(listOf("a", "b", "c"), merged.map { it.id })
         // 幂等：再次合并不改变结果
         assertEquals(merged, SyncMerge.mergeLogs(merged, remote))
+    }
+
+    @Test
+    fun mergeAnnotations_takesNewerUpdatedAt_includingTombstone() {
+        val base = AnnotationRecord(
+            id = "a1", scope = "book", targetId = "methodology",
+            anchor = "a:ch1", blockIndex = 3, kind = AnnotationKind.INK,
+            payload = "p1", createdAt = 100, updatedAt = 200
+        )
+        val deleted = base.copy(deleted = true, updatedAt = 300)
+        val textMark = AnnotationRecord(
+            id = "m1", scope = "book", targetId = "methodology",
+            blockIndex = 5, startOffset = 2, endOffset = 6,
+            kind = AnnotationKind.HIGHLIGHT, colorArgb = 0x66FFD54F,
+            createdAt = 150, updatedAt = 150
+        )
+        val merged = SyncMerge.mergeAnnotations(listOf(base, textMark), listOf(deleted))
+        assertEquals(2, merged.size)
+        assertTrue(merged.first { it.id == "a1" }.deleted)
+        // 反向合并与幂等合并结果一致
+        assertEquals(merged, SyncMerge.mergeAnnotations(listOf(deleted), listOf(base, textMark)))
+        assertEquals(merged, SyncMerge.mergeAnnotations(merged, listOf(deleted)))
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.flashcard.app.core.sync
 
+import com.flashcard.app.core.annotate.AnnotationRecord
 import com.flashcard.app.core.content.ContentRef
 import com.flashcard.app.core.review.ReviewLog
 import com.flashcard.app.model.ReadingProgress
@@ -60,7 +61,9 @@ data class SyncSnapshot(
     val bookmarkedAt: Map<String, Long> = emptyMap(),
     val destroyedIds: List<String> = emptyList(),
     val destroyedAt: Map<String, Long> = emptyMap(),
-    val seenCounts: Map<String, Int> = emptyMap()
+    val seenCounts: Map<String, Int> = emptyMap(),
+    /** 卡片/书籍文本标注（按 id + updatedAt 合并；笔模式墨迹不参与同步） */
+    val annotations: List<AnnotationRecord> = emptyList()
 )
 
 data class MergeOutcome(
@@ -72,5 +75,6 @@ data class MergeOutcome(
     val schemaMismatch: Boolean,
     val bookmarksUpdated: Int = 0,
     val destroyedUpdated: Int = 0,
-    val seenUpdated: Int = 0
+    val seenUpdated: Int = 0,
+    val annotationsUpdated: Int = 0
 )

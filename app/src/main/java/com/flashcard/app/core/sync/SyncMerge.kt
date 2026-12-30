@@ -126,6 +126,36 @@ object SyncMerge {
     }
 
     /**
+     * 标注按 id 合并：updatedAt 更新的一份生效（含删除墓碑）；
+     * 时间相同时按内容字典序兜底，保证两端合并结果一致。
+     */
+    fun mergeAnnotations(
+        local: List<com.flashcard.app.core.annotate.AnnotationRecord>,
+        remote: List<com.flashcard.app.core.annotate.AnnotationRecord>
+    ): List<com.flashcard.app.core.annotate.AnnotationRecord> {
+        val byId = LinkedHashMap<String, com.flashcard.app.core.annotate.AnnotationRecord>()
+        for (record in local) byId[record.id] = record
+        for (record in remote) {
+            val current = byId[record.id]
+            if (current == null || isNewerAnnotation(record, current)) {
+                byId[record.id] = record
+            }
+        }
+        return byId.values.sortedWith(compareBy({ it.targetId }, { it.createdAt }, { it.id }))
+    }
+
+    private fun isNewerAnnotation(
+        a: com.flashcard.app.core.annotate.AnnotationRecord,
+        b: com.flashcard.app.core.annotate.AnnotationRecord
+    ): Boolean {
+        if (a.updatedAt != b.updatedAt) return a.updatedAt > b.updatedAt
+        if (a.deleted != b.deleted) return a.deleted
+        if (a.payload != b.payload) return a.payload > b.payload
+        if (a.colorArgb != b.colorArgb) return a.colorArgb > b.colorArgb
+        return a.kind > b.kind
+    }
+
+    /**
      * 由合并后的日志确定性重建卡片状态：
      * - 状态与记忆参数直接取日志记录的 state_after / stability_after / difficulty_after
      * - 到期时间按 stability 无扰动换算（重放不引入随机 fuzz），保证两端一致

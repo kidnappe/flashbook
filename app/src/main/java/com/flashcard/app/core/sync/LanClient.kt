@@ -30,11 +30,18 @@ object LanClient {
         val seenUpdated: Int = 0
     )
 
-    fun sync(engine: SyncEngine, host: String, port: Int, code: String): Result {
+    fun sync(
+        engine: SyncEngine,
+        host: String,
+        port: Int,
+        code: String,
+        clientName: String = "",
+        clientCode: String = ""
+    ): Result {
         val base = "http://${formatHost(host)}:$port"
         Log.i(TAG, "sync start -> $base")
         SyncLog.add("连接 $base", SyncLogLevel.INFO)
-        val remoteText = getText("$base/snapshot?code=$code")
+        val remoteText = getText("$base/snapshot?code=$code", clientName, clientCode)
         val remoteBytes = remoteText.toByteArray(Charsets.UTF_8).size
         Log.i(TAG, "GET /snapshot bytes=$remoteBytes")
         SyncLog.add("拉取对端快照：$remoteBytes 字节", SyncLogLevel.DATA)
@@ -58,7 +65,7 @@ object LanClient {
 
         var contentApplied = false
         if (outcome.contentNewer) {
-            val zip = getBytes("$base/content?code=$code")
+            val zip = getBytes("$base/content?code=$code", clientName, clientCode)
             Log.i(TAG, "GET /content bytes=${zip.size}")
             SyncLog.add("拉取对端内容包：${zip.size} 字节", SyncLogLevel.DATA)
             contentApplied = synchronized(engine) { engine.applyContentZip(zip).applied }
@@ -73,7 +80,7 @@ object LanClient {
         val ownBytes = ownSnapshot.toByteArray(Charsets.UTF_8)
         Log.i(TAG, "POST /snapshot bytes=${ownBytes.size}")
         SyncLog.add("回推本机快照：${ownBytes.size} 字节", SyncLogLevel.DATA)
-        val respText = postBytes("$base/snapshot?code=$code", ownBytes, "application/json")
+        val respText = postBytes("$base/snapshot?code=$code", ownBytes, "application/json", clientName, clientCode)
         val needContent = runCatching { JSONObject(respText).optBoolean("needContent", false) }.getOrDefault(false)
         Log.i(TAG, "POST /snapshot response=$respText needContent=$needContent")
         SyncLog.add("对端合并结果：needContent=$needContent", SyncLogLevel.DATA)
@@ -81,7 +88,7 @@ object LanClient {
             val ownZip = synchronized(engine) { engine.readContentZip() }
             Log.i(TAG, "POST /content bytes=${ownZip.size}")
             SyncLog.add("推送本机内容包：${ownZip.size} 字节", SyncLogLevel.DATA)
-            postBytes("$base/content?code=$code", ownZip, "application/zip")
+            postBytes("$base/content?code=$code", ownZip, "application/zip", clientName, clientCode)
         }
         Log.i(
             TAG,
@@ -101,30 +108,44 @@ object LanClient {
         )
     }
 
+    private fun HttpURLConnection.applyPeerHeaders(clientName: String, clientCode: String) {
+        if (clientName.isNotBlank()) setRequestProperty("X-Device-Name", clientName)
+        if (clientCode.isNotBlank()) setRequestProperty("X-Device-Code", clientCode)
+    }
+
     /** IPv6 地址拼 URL 必须加方括号，链路本地地址的 % 作用域需转义为 %25 */
     private fun formatHost(host: String): String {
         if (!host.contains(':') || host.startsWith("[")) return host
         return "[" + host.replace("%", "%25") + "]"
     }
 
-    private fun getText(url: String): String = getBytes(url).toString(Charsets.UTF_8)
+    private fun getText(url: String, clientName: String, clientCode: String): String =
+        getBytes(url, clientName, clientCode).toString(Charsets.UTF_8)
 
-    private fun getBytes(url: String): ByteArray {
+    private fun getBytes(url: String, clientName: String, clientCode: String): ByteArray {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 5_000
             readTimeout = 30_000
+            applyPeerHeaders(clientName, clientCode)
         }
         return readResponse(conn)
     }
 
-    private fun postBytes(url: String, body: ByteArray, contentType: String): String {
+    private fun postBytes(
+        url: String,
+        body: ByteArray,
+        contentType: String,
+        clientName: String,
+        clientCode: String
+    ): String {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
             connectTimeout = 5_000
             readTimeout = 30_000
             setRequestProperty("Content-Type", contentType)
+            applyPeerHeaders(clientName, clientCode)
             setFixedLengthStreamingMode(body.size)
         }
         try {

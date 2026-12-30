@@ -3,6 +3,7 @@ package com.flashcard.app.core.sync
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.util.Log
 import com.flashcard.app.core.db.MetaDao
 import kotlinx.coroutines.CoroutineScope
@@ -46,6 +47,9 @@ class SyncCoordinator(
     /** 手动同步是否进行中，用于书架刷新图标持续旋转 */
     val syncing = MutableStateFlow(false)
 
+    /** 连接状态变更版本号：本机发起或收到对端同步后自增，供同步页刷新连接状态 */
+    val syncVersion = MutableStateFlow(0)
+
     val deviceId: String get() = meta.get("device_id") ?: ""
 
     /** 本机固定配对码，首次使用时生成；加锁避免并发首次调用生成两个不同的码 */
@@ -67,7 +71,9 @@ class SyncCoordinator(
         stopServer()
         val preferred = networkForHost(lastPeerHost())
         val info = withProcessNetwork(preferred) {
-            val s = LanServer(engine)
+            val s = LanServer(engine) { peerName, peerCode, host, at ->
+                recordIncomingSync(peerName, peerCode, host, at)
+            }
             val started = s.start(pairCode())
             server = s
             discovery.advertise(serviceName(), started.port)
@@ -101,9 +107,32 @@ class SyncCoordinator(
                 }
             }
         }
+        // 系统默认网络可能是蜂窝（双通道加速/ Wi-Fi 无外网时）；局域网同步必须优先选 Wi-Fi / 有线
+        val local = localAreaNetwork(cm)
+        if (local != null) {
+            Log.i(TAG, "select local network for host=$host")
+            return local
+        }
         val active = runCatching { cm.activeNetwork }.getOrNull()
         Log.i(TAG, "select default network for host=$host")
         return active
+    }
+
+    /** 当前带 IPv4 局域网地址的 Wi-Fi / 以太网网络 */
+    private fun localAreaNetwork(cm: ConnectivityManager): Network? {
+        val networks = runCatching { cm.allNetworks.toList() }.getOrDefault(emptyList())
+        var fallback: Network? = null
+        for (net in networks) {
+            val caps = runCatching { cm.getNetworkCapabilities(net) }.getOrNull() ?: continue
+            val isLan = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            if (!isLan) continue
+            val lp = runCatching { cm.getLinkProperties(net) }.getOrNull() ?: continue
+            val hasIpv4 = lp.linkAddresses.any { it.address is Inet4Address }
+            if (hasIpv4) return net
+            if (fallback == null) fallback = net
+        }
+        return fallback
     }
 
     private inline fun <T> withProcessNetwork(network: Network?, block: () -> T): T {
@@ -147,7 +176,7 @@ class SyncCoordinator(
         val result = try {
             val preferred = networkForHost(host)
             withProcessNetwork(preferred) {
-                LanClient.sync(engine, host, port, code)
+                LanClient.sync(engine, host, port, code, serviceName(), pairCode())
             }
         } catch (e: Exception) {
             SyncLog.add("同步失败：${e.message}", SyncLogLevel.ERROR)
@@ -163,6 +192,7 @@ class SyncCoordinator(
         meta.put(KEY_LAST_PEER_HOST, host)
         meta.put(KEY_LAST_SYNC, System.currentTimeMillis().toString())
         indicator.value = SyncIndicator.NONE
+        syncVersion.value += 1
         SyncLog.add(
             "同步完成：新增日志 ${result.addedLogs}，进度 ${result.progressUpdated}，" +
                 "收藏变化 ${result.bookmarksUpdated}，销毁变化 ${result.destroyedUpdated}，" +
@@ -171,6 +201,24 @@ class SyncCoordinator(
             SyncLogLevel.SUCCESS
         )
         return result
+    }
+
+    /** 对端连入本机接收服务后，同步更新本机连接状态、最近同步时间，并记住对端配对码以支持反向同步 */
+    private fun recordIncomingSync(peerName: String?, peerCode: String?, host: String, at: Long) {
+        val name = peerName?.takeIf { it.isNotBlank() } ?: host
+        if (name.isBlank()) return
+        val prefix = name.removePrefix("FC-").take(8)
+        if (prefix.isNotEmpty() && peerCode != null && peerCode.length == 6) {
+            val map = loadPeerCodes()
+            map[prefix] = peerCode
+            meta.put(KEY_PEERS, JSONObject(map).toString())
+        }
+        meta.put(KEY_LAST_PEER, name)
+        if (host.isNotBlank()) meta.put(KEY_LAST_PEER_HOST, host)
+        meta.put(KEY_LAST_SYNC, at.toString())
+        indicator.value = SyncIndicator.NONE
+        syncVersion.value += 1
+        SyncLog.add("对端已连接：$name", SyncLogLevel.SUCCESS)
     }
 
     fun lastPeerName(): String? = meta.get(KEY_LAST_PEER)

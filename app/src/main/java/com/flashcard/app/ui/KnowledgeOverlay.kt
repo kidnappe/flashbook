@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -125,16 +126,20 @@ fun KnowledgeOverlay(
                                 flipped = !flipped
                             }
                     ) {
-                        CardItem(
-                            card = card,
-                            index = 0,
-                            flipped = flipped,
-                            mastered = card.id in masteredIds,
-                            compact = false,
-                            knowledge = graph,
-                            onOpenNode = onPush,
-                            onOpenSource = onOpenSource
-                        )
+                        CompositionLocalProvider(
+                            LocalCardAccent provides accentForPaperTint(null, LocalCardSkin.current)
+                        ) {
+                            CardItem(
+                                card = card,
+                                index = 0,
+                                flipped = flipped,
+                                mastered = card.id in masteredIds,
+                                compact = false,
+                                knowledge = graph,
+                                onOpenNode = onPush,
+                                onOpenSource = onOpenSource
+                            )
+                        }
                     }
                 }
             }
@@ -164,7 +169,7 @@ private fun ConceptDetailPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppBg)
+            .skinBackdrop(LocalCardSkin.current)
             .statusBarsPadding()
     ) {
         Row(

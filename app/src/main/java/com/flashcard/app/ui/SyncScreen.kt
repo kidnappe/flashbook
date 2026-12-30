@@ -93,6 +93,7 @@ fun SyncScreen(visible: Boolean, kernel: AppKernel, onClose: () -> Unit) {
     var lastSyncAt by remember { mutableStateOf(coordinator.lastSyncAt()) }
     var logExpanded by remember { mutableStateOf(false) }
     val syncLogs by SyncLog.lines.collectAsState()
+    val syncVersion by coordinator.syncVersion.collectAsState()
     val auth = kernel.oneDriveAuth
     val drive = kernel.oneDrive
     var clientIdInput by remember { mutableStateOf(auth.clientId()) }
@@ -116,6 +117,13 @@ fun SyncScreen(visible: Boolean, kernel: AppKernel, onClose: () -> Unit) {
             serverOn = false
             message = ""
             driveMessage = ""
+        }
+    }
+    LaunchedEffect(visible, syncVersion) {
+        if (visible && syncVersion > 0) {
+            lastPeer = coordinator.lastPeerName()
+            lastPeerHost = coordinator.lastPeerHost()
+            lastSyncAt = coordinator.lastSyncAt()
         }
     }
     // 复习记录条数涉及整表读取，放到 IO 线程计算，避免每次重组卡主线程
@@ -149,7 +157,7 @@ fun SyncScreen(visible: Boolean, kernel: AppKernel, onClose: () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(AppBg)
+                .skinBackdrop(LocalCardSkin.current)
                 .statusBarsPadding()
         ) {
             SyncHeader(onBack = {

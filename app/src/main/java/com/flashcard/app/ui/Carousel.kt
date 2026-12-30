@@ -9,6 +9,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,12 +37,15 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -50,6 +54,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.flashcard.app.core.annotate.AnnotationScope
 import com.flashcard.app.model.Card
 import com.flashcard.app.model.KnowledgeGraph
 import com.flashcard.app.model.KnowledgeNode
@@ -93,40 +98,63 @@ private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
 private fun sinF(x: Float): Float = sin(x.toDouble()).toFloat()
 private fun cosF(x: Float): Float = cos(x.toDouble()).toFloat()
 
+/**
+ * 记录轮转的行进方向（+1 前进 / -1 后退）。
+ * 吸附动画期间以目标方向为准，保证回弹越界时仍按原方向区分滑出的旧卡与进场的新卡；
+ * 拖拽期间 position 停在整数位，仅 dragSlides 变化，按 dragSlides 的位移方向更新。
+ */
+private class MotionTracker {
+    private var lastDisplay = Float.NaN
+    private var lastTarget = Float.NaN
+    var dir = 0f
+        private set
+
+    fun update(display: Float, position: Float, target: Float): Float {
+        if (lastDisplay.isNaN()) {
+            lastDisplay = display
+            lastTarget = target
+            return dir
+        }
+        if (target != lastTarget) {
+            val delta = target - display
+            if (abs(delta) > 1e-4f) dir = if (delta > 0f) 1f else -1f
+            lastTarget = target
+        } else if (position == target) {
+            val delta = display - lastDisplay
+            if (abs(delta) > 1e-4f) dir = if (delta > 0f) 1f else -1f
+        }
+        lastDisplay = display
+        return dir
+    }
+}
+
 private fun poseFor(
     mode: CarouselMode,
     d: Float,
     cardW: Float,
     cardH: Float,
     density: Float,
-    frac: Float
+    frac: Float,
+    motionDir: Float = 0f
 ): SlotPose {
     val a = abs(d)
     val pi = PI.toFloat()
     return when (mode) {
-        CarouselMode.COVERFLOW -> {
-            if (a >= 2.35f) return SlotPose(visible = false)
-            val fade = smoothstep(0.28f, 2.35f, a)
-            SlotPose(
-                x = d * cardW * 0.56f,
-                rotationY = -d * 24f,
-                scale = 1f - min(a, 2f) * 0.05f,
-                alpha = 1f - fade,
-                blurDp = fade * 5.4f,
-                zIndex = 200f - a * 10f
-            )
-        }
-
         CarouselMode.STACK -> {
-            if (a >= 2.2f) return SlotPose(visible = false)
+            if (a >= 1.5f) return SlotPose(visible = false)
+            val fade = smoothstep(0.32f, 2.35f, a)
+            val edge = 1f - smoothstep(1.15f, 1.5f, a)
+            // 滑动中滑出的旧卡始终压在新卡后面，避免对称距离时 zIndex 相等造成层级跳变
+            val outgoing = motionDir != 0f && d * motionDir < 0f && a < 0.999f
             SlotPose(
-                x = d * cardW * 0.36f,
-                y = a * 8f * density,
-                rotationY = -d * 14f,
-                rotationZ = -d * 6.5f,
-                scale = 1f - min(a, 2f) * 0.06f,
-                alpha = 1f - smoothstep(1.45f, 2.2f, a),
-                zIndex = 200f - a * 10f
+                x = d * cardW * 0.52f,
+                y = a * 6f * density,
+                rotationY = -d * 22f,
+                rotationZ = -d * 3f,
+                scale = 1f - min(a, 2f) * 0.055f,
+                alpha = (1f - fade) * edge,
+                blurDp = fade * 4.2f,
+                zIndex = 200f - a * 10f - if (outgoing) 25f else 0f
             )
         }
 
@@ -144,33 +172,38 @@ private fun poseFor(
         }
 
         CarouselMode.WHEEL -> {
-            if (a >= 2.3f) return SlotPose(visible = false)
+            if (a >= 1.5f) return SlotPose(visible = false)
+            val edge = 1f - smoothstep(1.15f, 1.5f, a)
             SlotPose(
                 y = d * cardH * 0.68f,
                 rotationX = d * 20f,
                 scale = 1f - min(a, 2.3f) * 0.12f,
-                alpha = 1f - smoothstep(1.3f, 2.3f, a),
+                alpha = (1f - smoothstep(1.3f, 2.3f, a)) * edge,
                 zIndex = 200f - a * 10f
             )
         }
 
         CarouselMode.CUBE -> {
-            if (a >= 1.6f) return SlotPose(visible = false)
+            if (a >= 1.5f) return SlotPose(visible = false)
+            val edge = 1f - smoothstep(1.15f, 1.5f, a)
             SlotPose(
                 x = d * cardW * 0.5f,
                 rotationY = -d * 90f,
-                alpha = 1f - smoothstep(0.95f, 1.6f, a),
+                alpha = (1f - smoothstep(0.95f, 1.6f, a)) * edge,
                 zIndex = 200f - a * 10f
             )
         }
 
         CarouselMode.PEEK -> {
-            if (a >= 2.3f) return SlotPose(visible = false)
+            if (a >= 1.5f) return SlotPose(visible = false)
+            val edge = 1f - smoothstep(1.15f, 1.5f, a)
             SlotPose(
-                x = d * (cardW + 10f * density),
+                x = d * (cardW + 12f * density),
+                y = d * 3f * density,
+                rotationZ = d * 6f,
                 scale = 1f - min(a, 1.8f) * 0.06f,
-                alpha = 1f - smoothstep(1.5f, 2.3f, a),
-                zIndex = 200f - a * 10f
+                alpha = edge,
+                zIndex = 250f - a * 50f
             )
         }
 
@@ -198,17 +231,48 @@ private fun poseFor(
             )
         }
 
-        CarouselMode.BOUNCE -> {
-            if (a >= 1.35f) return SlotPose(visible = false)
-            SlotPose(
-                x = d * cardW * 1.15f,
-                y = d * 3f * density,
-                rotationZ = d * 10f,
-                scale = 1f - a * 0.05f,
-                alpha = 1f - smoothstep(0.85f, 1.35f, a),
-                zIndex = 250f - a * 50f
-            )
+        CarouselMode.PHOTO -> {
+            if (a >= 1.5f) return SlotPose(visible = false)
+            val dir = if (d >= 0f) 1f else -1f
+            val peekX = cardW * 0.12f
+            val peekRot = 3f
+            val peekScale = 0.89f
+            if (a > 1f) {
+                // 堆叠更深处：继续向外退并淡出，被前一层遮住
+                SlotPose(
+                    x = dir * peekX * a,
+                    rotationZ = dir * peekRot * a,
+                    scale = 1f - (1f - peekScale) * a,
+                    alpha = 1f - smoothstep(1.0f, 1.42f, a),
+                    zIndex = 200f - a * 10f
+                )
+            } else {
+                val bulge = sinF(pi * a)
+                // 滑出的旧卡：朝行进方向滑开、侧倾、缩小并压到新卡后面，最后落回侧边探头位
+                val outgoing = motionDir != 0f && dir != motionDir
+                if (outgoing) {
+                    SlotPose(
+                        x = dir * (peekX * a + cardW * 0.40f * bulge),
+                        y = 8f * density * bulge,
+                        rotationZ = dir * (peekRot * a + 8.5f * bulge),
+                        scale = 1f - (1f - peekScale) * a - 0.09f * bulge,
+                        alpha = 1f,
+                        zIndex = 200f - a * 10f
+                    )
+                } else {
+                    // 进场的新卡：从另一侧的探头位滑正并放大到最前
+                    val ease = a * a
+                    SlotPose(
+                        x = dir * peekX * a * (0.35f + 0.65f * ease),
+                        rotationZ = dir * peekRot * a,
+                        scale = 1f - (1f - peekScale) * a,
+                        alpha = 1f,
+                        zIndex = 200f - a * 10f
+                    )
+                }
+            }
         }
+
     }
 }
 
@@ -221,7 +285,8 @@ private fun hitTest(
     mode: CarouselMode,
     position: Float,
     count: Int,
-    density: Float
+    density: Float,
+    motionDir: Float = 0f
 ): Int? {
     val cx = stageW / 2f
     val cy = stageH / 2f
@@ -229,10 +294,10 @@ private fun hitTest(
     val frac = abs(position - base.toFloat())
     var best: Int? = null
     var bestZ = -Float.MAX_VALUE
-    for (k in -4..4) {
+    for (k in -2..5) {
         val idx = mod(base + k, count)
         val d = circularOffset(idx, position, count)
-        val pose = poseFor(mode, d, cardW, cardH, density, frac)
+        val pose = poseFor(mode, d, cardW, cardH, density, frac, motionDir)
         if (!pose.visible || pose.alpha < 0.15f) continue
         val px = cx + pose.x
         val py = cy + pose.y
@@ -287,6 +352,7 @@ fun CarouselStage(
     val isTablet = configuration.smallestScreenWidthDp >= 600
     val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val flingScope = rememberCoroutineScope()
+    val motionTracker = remember { MotionTracker() }
     var flingCardId by remember { mutableStateOf<String?>(null) }
     var flingDir by remember { mutableFloatStateOf(1f) }
     val flingProgress = remember { Animatable(0f) }
@@ -302,6 +368,7 @@ fun CarouselStage(
     var stageTopPx by remember { mutableFloatStateOf(0f) }
     val latestDragStart by rememberUpdatedState(onDragStart)
     val latestDrag by rememberUpdatedState(onDragSlides)
+    val latestDragSlides = rememberUpdatedState(dragSlides)
     val latestSwipeEnd by rememberUpdatedState(onSwipeEnd)
     val latestOpenMindMap = rememberUpdatedState(onOpenMindMap)
     val mindMapCallback: (() -> Unit)? = remember(onOpenMindMap != null) {
@@ -323,7 +390,7 @@ fun CarouselStage(
         if (!flingEnabled || flingCardId != null || flingDragCardId != null || actionCardId != null) return false
         val list = latestFlingCards
         if (list.isEmpty()) return false
-        val idx = mod(position.value.roundToInt(), list.size)
+        val idx = mod((position.value + dragSlides()).roundToInt(), list.size)
         val card = list.getOrNull(idx) ?: return false
         flingZoneDir = dir
         flingDragCardId = card.id
@@ -338,7 +405,7 @@ fun CarouselStage(
         if (actionCardId != null || flingCardId != null || flingDragCardId != null) return false
         val list = latestFlingCards
         if (list.isEmpty()) return false
-        val idx = mod(position.value.roundToInt(), list.size)
+        val idx = mod((position.value + dragSlides()).roundToInt(), list.size)
         val card = list.getOrNull(idx) ?: return false
         actionCardId = card.id
         actionDragY = 0f
@@ -409,21 +476,26 @@ fun CarouselStage(
         val cardHpx = with(LocalDensity.current) { cardH.toPx() }
         val stageWpx = with(LocalDensity.current) { maxWidth.toPx() }
         val stageHpx = with(LocalDensity.current) { maxHeight.toPx() }
+        val penMode = LocalPenMode.current
+        val inkVisible = LocalInkVisible.current
+        val annotationStore = LocalAnnotationStore.current
+        val textMarkController = LocalTextMarkController.current
 
         val stepPx = when (mode) {
-            CarouselMode.COVERFLOW -> cardWpx * 0.72f
             CarouselMode.PEEK -> cardWpx + 12f * densityScale
-            CarouselMode.STACK -> cardWpx * 0.62f
+            CarouselMode.STACK -> cardWpx * 0.68f
             CarouselMode.FAN -> 56f * densityScale
             CarouselMode.WHEEL -> cardHpx * 0.68f
             CarouselMode.CUBE -> cardWpx * 0.9f
             CarouselMode.SCATTER -> cardWpx * 0.6f
-            CarouselMode.BOUNCE -> cardWpx * 0.9f
+            CarouselMode.PHOTO -> cardWpx * 0.62f
         }
 
         val count = cards.size
         val base by remember(count) {
-            derivedStateOf { if (count > 0) position.value.roundToInt() else 0 }
+            derivedStateOf {
+                if (count > 0) (position.value + latestDragSlides.value()).roundToInt() else 0
+            }
         }
 
         val openNodeCallback = remember {
@@ -438,7 +510,7 @@ fun CarouselStage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(mode, count, cardWpx, cardHpx, stepPx, stageWpx, stageHpx, stageTopPx, gesturesEnabled, previewMode, longPressActionsEnabled) {
+                .pointerInput(mode, count, cardWpx, cardHpx, stepPx, stageWpx, stageHpx, stageTopPx, gesturesEnabled, previewMode, longPressActionsEnabled, penMode) {
                     if (!gesturesEnabled) return@pointerInput
                     val longPressMs = 420L
                     val minUpPx = 56f * densityScale
@@ -458,6 +530,19 @@ fun CarouselStage(
                     try {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
+                            // 笔模式下触控笔与笔活动期间的手掌触摸不参与抛卡/滑动
+                            if (shouldIgnoreGestureDown(down, penMode)) {
+                                return@awaitEachGesture
+                            }
+                            // 正在拖动文本选区手柄：不处理卡片手势也不清选区
+                            if (textMarkController?.isAdjusting == true) {
+                                return@awaitEachGesture
+                            }
+                            // 存在待确认的文本选区时，先清除选区并忽略本次手势
+                            if (textMarkController?.selection != null) {
+                                textMarkController.clear()
+                                return@awaitEachGesture
+                            }
                             val tracker = VelocityTracker()
                             tracker.addPosition(down.uptimeMillis, down.position)
                             var totalX = 0f
@@ -502,7 +587,8 @@ fun CarouselStage(
                                             !verticalLocked &&
                                             flingCardId == null &&
                                             flingDragCardId == null &&
-                                            actionCardId == null
+                                            actionCardId == null &&
+                                            textMarkController?.isSelecting != true
                                         ) {
                                             armAction()
                                         }
@@ -514,7 +600,8 @@ fun CarouselStage(
                                             !dragging &&
                                             flingCardId == null &&
                                             flingDragCardId == null &&
-                                            actionCardId == null
+                                            actionCardId == null &&
+                                            textMarkController?.isSelecting != true
                                         ) {
                                             armFling(-1f)
                                         }
@@ -526,7 +613,8 @@ fun CarouselStage(
                                             !dragging &&
                                             flingCardId == null &&
                                             flingDragCardId == null &&
-                                            actionCardId == null
+                                            actionCardId == null &&
+                                            textMarkController?.isSelecting != true
                                         ) {
                                             armFling(1f)
                                         }
@@ -537,10 +625,29 @@ fun CarouselStage(
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                val delta = change.positionChange()
+                                // 笔模式下墨迹层会消费手指事件，这里仍按位置差计算手势位移
+                                val delta = if (penMode) {
+                                    change.positionChangeIgnoreConsumed()
+                                } else {
+                                    change.positionChange()
+                                }
                                 totalX += delta.x
                                 totalY += delta.y
                                 tracker.addPosition(change.uptimeMillis, change.position)
+                                // 书写中或正在选字时取消卡片手势，避免手掌误触或与选字冲突
+                                if ((penMode && StylusGate.isStylusActive()) || textMarkController?.isSelecting == true) {
+                                    cancelLongPress()
+                                    if (flingDragCardId != null) cancelFlyOut()
+                                    if (actionDragging) {
+                                        actionDragging = false
+                                        actionCardId = null
+                                        actionDragY = 0f
+                                    }
+                                    dragging = false
+                                    verticalLocked = false
+                                    movedBeforeArm = true
+                                    break
+                                }
 
                                 // 长按已进入抛飞状态：卡片跟随手指移动，松手时判定完成或撤销
                                 if (flingDragCardId != null) {
@@ -694,14 +801,12 @@ fun CarouselStage(
                                     }
                                 }
                             } else if (dragging) {
-                                val velocity = tracker.calculateVelocity()
-                                val primaryVel = if (latestMode == CarouselMode.WHEEL) velocity.y else velocity.x
                                 val total = if (latestMode == CarouselMode.WHEEL) totalY else totalX
                                 val forward = -total / stepPx
-                                val flingForward = -primaryVel
+                                // 轻扫（位移不足 30% 步长，即使瞬时速度很快）不触发轮转，避免边缘轻滑误翻页
                                 val direction = when {
-                                    forward > 0.22f || flingForward > 500f -> 1
-                                    forward < -0.22f || flingForward < -500f -> -1
+                                    forward > 0.30f -> 1
+                                    forward < -0.30f -> -1
                                     else -> 0
                                 }
                                 if (direction != 0) {
@@ -751,8 +856,8 @@ fun CarouselStage(
         )
 
         val slotRange = when (mode) {
-            CarouselMode.SCATTER -> -1..3
-            CarouselMode.FAN, CarouselMode.CUBE, CarouselMode.BOUNCE -> -1..1
+            // 打散模式反向挂载，让旧卡始终绘制在新卡上方，且跨基准卡时保留卡片的相对绘制顺序
+            CarouselMode.SCATTER -> 5 downTo -1
             else -> -1..1
         }
         val slots = buildList {
@@ -770,13 +875,21 @@ fun CarouselStage(
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .zIndex(200f - abs(baseD) * 10f)
+                        // 打散模式直接用挂载顺序决定绘制层级，避免 zIndex 数值变化触发重排闪烁
+                        .then(
+                            if (mode == CarouselMode.SCATTER) {
+                                Modifier
+                            } else {
+                                Modifier.zIndex(200f - abs(baseD) * 10f)
+                            }
+                        )
                         .size(cardW, cardH)
                         .graphicsLayer {
                             val display = position.value + dragSlides()
                             val d = circularOffset(idx, display, count)
                             val frac = abs(display - display.roundToInt())
-                            val pose = poseFor(mode, d, cardWpx, cardHpx, densityScale, frac)
+                            val motionDir = motionTracker.update(display, position.value, position.targetValue)
+                            val pose = poseFor(mode, d, cardWpx, cardHpx, densityScale, frac, motionDir)
                             val cardId = cards[idx].id
                             val flingActive = flingCardId != null && flingCardId == cardId
                             val dragActive = flingDragCardId != null && flingDragCardId == cardId
@@ -819,15 +932,19 @@ fun CarouselStage(
                             alpha = baseAlpha * actionAlpha * if (flingActive) (1f - smoothstep(0.5f, 1f, p)) else 1f
                             cameraDistance = 16f * densityScale
                             transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            // 平板先栅格进离屏层再按透视/缩放合成，避免每帧对所有卡片子节点逐个做带变换重绘
+                            compositingStrategy = if (isTablet) CompositingStrategy.Offscreen else CompositingStrategy.Auto
                         }
                 ) {
                     val flashMatched = searchFlashCardId != null && searchFlashCardId == cards[idx].id
                     val fallbackTap = remember(idx) { { latestTapState.value(idx) } }
-                    val cardAccent = remember(paperTint) { accentForPaperTint(paperTint) }
-                    CompositionLocalProvider(
-                        LocalCardTapFallback provides fallbackTap,
-                        LocalCardAccent provides cardAccent
-                    ) {
+                    val cardSkin = LocalCardSkin.current
+                    val cardAccent = remember(paperTint, cardSkin) {
+                        accentForPaperTint(paperTint, cardSkin)
+                    }
+                    // 卡片内容锚点：多层级/可滚动卡片写入当前层级与滚动偏移，墨迹据此固定
+                    val inkAnchor = remember(cards[idx].id) { CardInkAnchor() }
+                    val cardBody: @Composable BoxScope.() -> Unit = {
                         CardItem(
                             card = cards[idx],
                             index = idx,
@@ -846,19 +963,59 @@ fun CarouselStage(
                             highlightToken = if (flashMatched) searchFlashToken else 0L,
                             paperTint = paperTint
                         )
-                    }
-                    if (cards[idx].id in bookmarkedIds) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(28.dp))
-                        ) {
-                            BookmarkRibbon(
-                                compact = compact,
+                        if (cards[idx].id in bookmarkedIds) {
+                            Box(
                                 modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(end = if (compact) 7.dp else 9.dp)
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(28.dp))
+                            ) {
+                                BookmarkRibbon(
+                                    compact = compact,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(end = if (compact) 7.dp else 9.dp)
+                                )
+                            }
+                        }
+                    }
+                    // 笔模式下轻点卡片空白区域：底部出处区打开来源，其余翻面/切卡（与底部点击层一致）
+                    val footerTopPx = cardHpx - 58f * densityScale
+                    val inkBlankTap: ((Offset) -> Unit)? = if (penMode) {
+                        { pos ->
+                            val centerCard = mod((position.value + dragSlides()).roundToInt(), count)
+                            if (idx == centerCard && pos.y >= footerTopPx) {
+                                latestSource(idx)
+                            } else {
+                                if (idx != centerCard) haptics.snap()
+                                latestTap(idx)
+                            }
+                        }
+                    } else {
+                        null
+                    }
+                    CompositionLocalProvider(
+                        LocalCardTapFallback provides fallbackTap,
+                        LocalCardAccent provides cardAccent,
+                        LocalCardInkAnchor provides inkAnchor
+                    ) {
+                        // 墨迹层作为卡片内容的父容器挂载在卡片变换容器内部：随卡片移动/旋转/抛掷，
+                        // 关闭笔模式时仍显示（只读），手机端由「显示笔迹」开关控制；
+                        // 始终挂载，保证本地回显在关闭笔模式或切换层级后不丢失
+                        if (inkVisible && annotationStore != null) {
+                            InkCanvasLayer(
+                                scope = AnnotationScope.CARD,
+                                targetId = cards[idx].id,
+                                anchor = "",
+                                blockIndex = -1,
+                                fallbackPage = 0,
+                                modifier = Modifier.matchParentSize(),
+                                interactive = penMode,
+                                cardInkAnchor = inkAnchor,
+                                onBlankTap = inkBlankTap,
+                                content = cardBody
                             )
+                        } else {
+                            Box(modifier = Modifier.matchParentSize(), content = cardBody)
                         }
                     }
                 }
@@ -869,10 +1026,22 @@ fun CarouselStage(
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(-100f)
-                .pointerInput(mode, count, cardWpx, cardHpx, gesturesEnabled) {
+                .pointerInput(mode, count, cardWpx, cardHpx, gesturesEnabled, penMode) {
                     if (!gesturesEnabled) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        // 允许触控笔轻点卡片/控件；仅忽略笔尾橡皮与笔书写期间的手掌触摸
+                        if (shouldIgnoreTapDown(down, penMode)) {
+                            return@awaitEachGesture
+                        }
+                        // 按下已被文本选区手柄消费（正在拖动手柄），不处理轻点也不清选区
+                        if (down.isConsumed) {
+                            return@awaitEachGesture
+                        }
+                        if (textMarkController?.selection != null) {
+                            textMarkController.clear()
+                            return@awaitEachGesture
+                        }
                         var totalX = 0f
                         var totalY = 0f
                         var moved = false
@@ -884,15 +1053,26 @@ fun CarouselStage(
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             lastChange = change
                             if (!change.pressed) break
-                            val delta = change.positionChange()
+                            val delta = if (penMode) {
+                                change.positionChangeIgnoreConsumed()
+                            } else {
+                                change.positionChange()
+                            }
                             totalX += delta.x
                             totalY += delta.y
+                            if (penMode && (textMarkController?.isSelecting == true ||
+                                    (down.type == PointerType.Touch && StylusGate.isStylusActive()))
+                            ) {
+                                moved = true
+                                break
+                            }
                             if (abs(totalX) > slop || abs(totalY) > slop) {
                                 moved = true
                             }
                         }
 
                         if (!moved && !lastChange.isConsumed) {
+                            val display = position.value + dragSlides()
                             val hit = hitTest(
                                 tap = lastChange.position,
                                 stageW = stageWpx,
@@ -900,12 +1080,13 @@ fun CarouselStage(
                                 cardW = cardWpx,
                                 cardH = cardHpx,
                                 mode = latestMode,
-                                position = position.value,
+                                position = display,
                                 count = count,
-                                density = densityScale
+                                density = densityScale,
+                                motionDir = motionTracker.dir
                             )
                             if (hit != null) {
-                                val centerCard = mod(position.value.roundToInt(), count)
+                                val centerCard = mod(display.roundToInt(), count)
                                 val footerTop = stageHpx / 2f + cardHpx / 2f - 58f * densityScale
                                 val cardBottom = stageHpx / 2f + cardHpx / 2f
                                 val onFooter = hit == centerCard &&

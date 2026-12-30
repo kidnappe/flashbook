@@ -6,7 +6,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val appVersionName = "1.8"
+val appVersionName = "2.0"
 
 android {
     namespace = "com.flashcard.app"
@@ -16,7 +16,7 @@ android {
         applicationId = "com.flashcard.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
+        versionCode = 11
         versionName = appVersionName
     }
 
@@ -64,6 +64,14 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.1")
     implementation("androidx.core:core-ktx:1.16.0")
+    // Jetpack Ink：触控笔低延迟墨迹（湿墨层 + 干墨渲染 + 笔画编解码）
+    val inkVersion = "1.0.0"
+    implementation("androidx.ink:ink-nativeloader:$inkVersion")
+    implementation("androidx.ink:ink-rendering:$inkVersion")
+    implementation("androidx.ink:ink-strokes:$inkVersion")
+    implementation("androidx.ink:ink-brush:$inkVersion")
+    implementation("androidx.ink:ink-authoring-compose:$inkVersion")
+    implementation("androidx.ink:ink-storage:$inkVersion")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")

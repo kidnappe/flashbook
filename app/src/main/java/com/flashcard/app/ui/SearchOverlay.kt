@@ -98,6 +98,8 @@ fun AppSearchOverlay(
     onOpenCard: (Card, String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    // 查询词提升到覆盖层外，跳卡片返回搜索时保留原搜索内容
+    var query by remember { mutableStateOf("") }
     AnimatedVisibility(
         visible = visible,
         enter = pageEnterFromRight(),
@@ -107,6 +109,8 @@ fun AppSearchOverlay(
         SearchPage(
             books = books,
             cards = cards,
+            query = query,
+            onQueryChange = { query = it },
             onOpenBook = onOpenBook,
             onOpenCard = onOpenCard,
             onDismiss = onDismiss
@@ -118,6 +122,8 @@ fun AppSearchOverlay(
 private fun SearchPage(
     books: List<Book>,
     cards: List<Card>,
+    query: String,
+    onQueryChange: (String) -> Unit,
     onOpenBook: (Book) -> Unit,
     onOpenCard: (Card, String) -> Unit,
     onDismiss: () -> Unit
@@ -128,7 +134,6 @@ private fun SearchPage(
     val keyboard = LocalSoftwareKeyboardController.current
     val progressMap = remember { ReadingStore.loadAll(context) }
     val bookTitles = remember(books) { books.associate { it.id to it.title } }
-    var query by remember { mutableStateOf("") }
     val q = query.trim()
     val bookResults = remember(books, q) {
         if (q.isEmpty()) emptyList() else books.filter {
@@ -154,7 +159,7 @@ private fun SearchPage(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppBg)
+            .skinBackdrop(LocalCardSkin.current)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -193,7 +198,7 @@ private fun SearchPage(
                         Spacer(Modifier.width(8.dp))
                         BasicTextField(
                             value = query,
-                            onValueChange = { query = it },
+                            onValueChange = onQueryChange,
                             singleLine = true,
                             textStyle = TextStyle(fontFamily = AppFont, fontSize = 15.sp, color = Ink),
                             cursorBrush = SolidColor(Blue),
@@ -226,7 +231,7 @@ private fun SearchPage(
                                         indication = null,
                                         onClick = {
                                             haptics.tap()
-                                            query = ""
+                                            onQueryChange("")
                                         }
                                     ),
                                 contentAlignment = Alignment.Center

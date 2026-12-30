@@ -78,7 +78,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-private enum class SettingsSubPage { MODE, RECYCLE, ABOUT }
+private enum class SettingsSubPage { MODE, SKIN, RECYCLE, ABOUT }
 
 @Composable
 fun SettingsScreen(
@@ -88,6 +88,11 @@ fun SettingsScreen(
     onSelectMode: (CarouselMode) -> Unit,
     cardSizeLevel: CardSizeLevel,
     onSelectCardSize: (CardSizeLevel) -> Unit,
+    skinId: String,
+    acidPalette: CardSkin,
+    cardSkin: CardSkin,
+    onSelectSkin: (String) -> Unit,
+    onSelectAcidPalette: (CardSkin) -> Unit,
     hapticLevel: HapticLevel,
     onSelectHapticLevel: (HapticLevel) -> Unit,
     dailyNewLimit: Int,
@@ -100,6 +105,12 @@ fun SettingsScreen(
     onToggleLayersDefaultCollapsed: (Boolean) -> Unit,
     showSyncIndicator: Boolean,
     onToggleSyncIndicator: (Boolean) -> Unit,
+    penMode: Boolean,
+    penModePref: Boolean,
+    penModeAvailable: Boolean,
+    onTogglePenMode: (Boolean) -> Unit,
+    showInk: Boolean,
+    onToggleShowInk: (Boolean) -> Unit,
     onOpenSync: () -> Unit,
     destroyedCards: List<Card>,
     onRestoreCard: (String) -> Unit,
@@ -114,7 +125,6 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     var aboutTab by remember { mutableIntStateOf(0) }
     var releases by remember { mutableStateOf<List<ChangelogRelease>>(AppChangelog) }
-    var releasesFromGitHub by remember { mutableStateOf(false) }
     var releasesLoading by remember { mutableStateOf(false) }
     var releasesReloadTick by remember { mutableIntStateOf(0) }
     fun currentContentLabel(): String =
@@ -150,6 +160,7 @@ fun SettingsScreen(
         }
     }
     val currentSubPage = subStack.lastOrNull()
+    val skin = LocalCardSkin.current
     // 更新日志优先从 GitHub Releases 拉取，失败或仓库暂未发布时使用内置日志
     LaunchedEffect(visible, currentSubPage, releasesReloadTick) {
         if (visible && currentSubPage == SettingsSubPage.ABOUT) {
@@ -159,10 +170,8 @@ fun SettingsScreen(
             }
             if (!remote.isNullOrEmpty()) {
                 releases = remote
-                releasesFromGitHub = true
             } else {
                 releases = AppChangelog
-                releasesFromGitHub = false
             }
             releasesLoading = false
         }
@@ -186,7 +195,7 @@ fun SettingsScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(AppBg)
+                .skinBackdrop(skin)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -282,6 +291,12 @@ fun SettingsScreen(
                     SectionLabel("卡片")
                     GroupCard {
                         SettingsRow(
+                            title = "皮肤",
+                            value = if (skinId == AppSkin.HOLO_ID) "${AppSkin.acidHolo.name} · ${cardSkin.label}" else AppSkin.classic.name,
+                            onClick = { subStack = subStack + SettingsSubPage.SKIN }
+                        )
+                        RowDivider()
+                        SettingsRow(
                             title = "回收站",
                             value = if (destroyedCards.isEmpty()) "空" else "${destroyedCards.size} 张",
                             onClick = { subStack = subStack + SettingsSubPage.RECYCLE }
@@ -295,6 +310,29 @@ fun SettingsScreen(
                             value = contentLabel,
                             onClick = { contentPackPicker.launch(arrayOf("*/*")) }
                         )
+                    }
+
+                    SectionLabel("标注")
+                    GroupCard {
+                        ToggleRow(
+                            title = "笔模式",
+                            checked = penModePref,
+                            enabled = penModeAvailable,
+                            onCheckedChange = onTogglePenMode
+                        )
+                        RowDivider()
+                        SettingsRow(
+                            title = "文本标注",
+                            value = if (penMode) "笔模式中暂停" else ""
+                        )
+                        if (!penModeAvailable) {
+                            RowDivider()
+                            ToggleRow(
+                                title = "显示笔迹",
+                                checked = showInk,
+                                onCheckedChange = onToggleShowInk
+                            )
+                        }
                     }
 
                     SectionLabel("同步")
@@ -315,7 +353,6 @@ fun SettingsScreen(
                     GroupCard {
                         SettingsRow(
                             title = "关于纸牌书",
-                            subtitle = "版本 · 更新记录 · 版权",
                             value = "v$versionName",
                             onClick = { subStack = subStack + SettingsSubPage.ABOUT }
                         )
@@ -331,7 +368,7 @@ fun SettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(AppBg)
+                        .skinBackdrop(skin)
                         .statusBarsPadding()
                 ) {
                     SettingsHeader(title = "轮转样式", onBack = { goBack() })
@@ -363,6 +400,60 @@ fun SettingsScreen(
             }
 
             AnimatedVisibility(
+                visible = currentSubPage == SettingsSubPage.SKIN,
+                enter = pageEnterFromRight(),
+                exit = pageExitToRight()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .skinBackdrop(skin)
+                        .statusBarsPadding()
+                ) {
+                    SettingsHeader(title = "皮肤", onBack = { goBack() })
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = 720.dp)
+                            .fillMaxWidth()
+                            .align(Alignment.CenterHorizontally)
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(start = 16.dp, end = 16.dp, bottom = 28.dp)
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                    ) {
+                        GroupCard {
+                            SkinChoiceRow(
+                                skin = AppSkin.classic,
+                                preview = CardSkin.Classic,
+                                selected = skinId == AppSkin.CLASSIC_ID,
+                                onClick = { onSelectSkin(AppSkin.CLASSIC_ID) }
+                            )
+                            RowDivider()
+                            SkinChoiceRow(
+                                skin = AppSkin.acidHolo,
+                                preview = acidPalette,
+                                selected = skinId == AppSkin.HOLO_ID,
+                                onClick = { onSelectSkin(AppSkin.HOLO_ID) }
+                            )
+                        }
+                        if (skinId == AppSkin.HOLO_ID) {
+                            SectionLabel("配色")
+                            GroupCard {
+                                AppSkin.acidHolo.palettes.forEachIndexed { index, palette ->
+                                    if (index > 0) RowDivider()
+                                    SkinOptionRow(
+                                        skin = palette,
+                                        selected = cardSkin.id == palette.id,
+                                        onClick = { onSelectAcidPalette(palette) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
                 visible = currentSubPage == SettingsSubPage.RECYCLE,
                 enter = pageEnterFromRight(),
                 exit = pageExitToRight()
@@ -370,7 +461,7 @@ fun SettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(AppBg)
+                        .skinBackdrop(skin)
                         .statusBarsPadding()
                 ) {
                     SettingsHeader(title = "回收站", onBack = { goBack() })
@@ -457,7 +548,7 @@ fun SettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(AppBg)
+                        .skinBackdrop(skin)
                         .statusBarsPadding()
                 ) {
                     SettingsHeader(title = "", onBack = { goBack() }) {
@@ -526,17 +617,6 @@ fun SettingsScreen(
                                 fontSize = 27.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Ink,
-                                textAlign = TextAlign.Center
-                            )
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        BasicText(
-                            text = "教材阅读 · 闪卡复习 · 双端同步",
-                            modifier = Modifier.fillMaxWidth(),
-                            style = TextStyle(
-                                fontFamily = AppFont,
-                                fontSize = 13.sp,
-                                color = Muted,
                                 textAlign = TextAlign.Center
                             )
                         )
@@ -701,37 +781,11 @@ fun SettingsScreen(
                                 }
                                 Spacer(Modifier.height(12.dp))
                             }
-                            BasicText(
-                                text = if (releasesFromGitHub) {
-                                    "更新记录同步自 GitHub Releases"
-                                } else {
-                                    "离线内置更新日志 · 联网后自动从 GitHub Releases 拉取"
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 2.dp),
-                                style = TextStyle(
-                                    fontFamily = AppFont,
-                                    fontSize = 11.5.sp,
-                                    color = Muted,
-                                    textAlign = TextAlign.Center
-                                )
-                            )
                         } else {
                             GroupCard {
                                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
                                     BasicText(
-                                        text = "「纸牌书」（FlashBook）是一款离线优先的教材阅读与闪卡复习工具，由 zhouxuan 自 2026 年起开发。",
-                                        style = TextStyle(
-                                            fontFamily = AppFont,
-                                            fontSize = 13.5.sp,
-                                            lineHeight = 21.sp,
-                                            color = Ink2
-                                        )
-                                    )
-                                    Spacer(Modifier.height(12.dp))
-                                    BasicText(
-                                        text = "© 2026 zhouxuan。保留所有权利。第三方组件许可见下方列表。",
+                                        text = "© 2026 zhouxuan",
                                         style = TextStyle(
                                             fontFamily = AppFont,
                                             fontSize = 13.5.sp,
@@ -940,12 +994,11 @@ private fun SectionLabel(title: String) {
 
 @Composable
 private fun GroupCard(content: @Composable ColumnScope.() -> Unit) {
+    val skin = LocalCardSkin.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.White)
-            .border(1.dp, Line, RoundedCornerShape(16.dp)),
+            .shellPanelSurface(skin, RoundedCornerShape(16.dp)),
         content = content
     )
 }
@@ -1041,7 +1094,9 @@ private fun SettingsRow(
 private fun ToggleRow(
     title: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    subtitle: String? = null,
+    enabled: Boolean = true
 ) {
     val interaction = remember { MutableInteractionSource() }
     val haptics = rememberHaptics()
@@ -1056,6 +1111,7 @@ private fun ToggleRow(
             .clickable(
                 interactionSource = interaction,
                 indication = null,
+                enabled = enabled,
                 onClick = {
                     haptics.tap()
                     onCheckedChange(!checked)
@@ -1071,9 +1127,21 @@ private fun ToggleRow(
                     fontFamily = AppFont,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
-                    color = Ink
+                    color = if (enabled) Ink else Muted
                 )
             )
+            if (!subtitle.isNullOrEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                BasicText(
+                    text = subtitle,
+                    style = TextStyle(
+                        fontFamily = AppFont,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = Muted
+                    )
+                )
+            }
         }
         Spacer(Modifier.width(12.dp))
         Box(
@@ -1081,7 +1149,13 @@ private fun ToggleRow(
                 .width(44.dp)
                 .height(26.dp)
                 .clip(RoundedCornerShape(13.dp))
-                .background(if (checked) Blue else Color(0xFFD5DBE6)),
+                .background(
+                    when {
+                        !enabled -> Color(0xFFE4E8EF)
+                        checked -> Blue
+                        else -> Color(0xFFD5DBE6)
+                    }
+                ),
             contentAlignment = Alignment.CenterStart
         ) {
             Box(
@@ -1214,7 +1288,7 @@ private fun CardSizeSelector(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(9.dp))
-                        .background(if (selected) Blue else Color.White)
+                        .background(if (selected) Blue else ShellPanel)
                         .border(
                             1.dp,
                             if (selected) Blue else Line,
@@ -1279,7 +1353,7 @@ private fun HapticLevelSelector(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(9.dp))
-                        .background(if (selected) Blue else Color.White)
+                        .background(if (selected) Blue else ShellPanel)
                         .border(
                             1.dp,
                             if (selected) Blue else Line,
@@ -1308,6 +1382,105 @@ private fun HapticLevelSelector(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SkinChoiceRow(
+    skin: SkinDef,
+    preview: CardSkin,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val haptics = rememberHaptics()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CardSkinPreview(
+            skin = preview,
+            modifier = Modifier.size(width = 72.dp, height = 52.dp)
+        )
+        Spacer(Modifier.width(12.dp))
+        BasicText(
+            text = skin.name,
+            modifier = Modifier.weight(1f),
+            style = TextStyle(
+                fontFamily = AppFont,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                color = Ink
+            )
+        )
+        if (selected) {
+            Icon(
+                painter = painterResource(R.drawable.ic_ip_check),
+                contentDescription = "已选中",
+                tint = Blue,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SkinOptionRow(
+    skin: CardSkin,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val haptics = rememberHaptics()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CardSkinPreview(
+            skin = skin,
+            modifier = Modifier.size(width = 64.dp, height = 46.dp)
+        )
+        Spacer(Modifier.width(12.dp))
+        BasicText(
+            text = skin.label,
+            modifier = Modifier.weight(1f),
+            style = TextStyle(
+                fontFamily = AppFont,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = Ink
+            )
+        )
+        if (selected) {
+            Icon(
+                painter = painterResource(R.drawable.ic_ip_check),
+                contentDescription = "已选中",
+                tint = Blue,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }

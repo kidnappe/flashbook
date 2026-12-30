@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "books": [
+    "methodology",
+    "marx_philosophy",
+    "marx_political_economy",
+    "socialism",
+    "sociology"
+  ]
+}

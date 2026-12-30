@@ -15,7 +15,10 @@ import java.net.URLDecoder
  * 局域网临时服务端：一端起本地 HTTP 服务，另一端凭配对码读取/合并快照与内容包。
  * 仅处理四个端点：GET/POST /snapshot、GET/POST /content。
  */
-class LanServer(private val engine: SyncEngine) : Closeable {
+class LanServer(
+    private val engine: SyncEngine,
+    private val onPeerSynced: (peerName: String?, peerCode: String?, host: String, at: Long) -> Unit = { _, _, _, _ -> }
+) : Closeable {
     data class Info(val port: Int, val code: String)
 
     @Volatile
@@ -61,12 +64,22 @@ class LanServer(private val engine: SyncEngine) : Closeable {
                 val method = parts[0].uppercase()
                 val target = parts[1]
                 var contentLength = 0
+                var clientName = ""
+                var clientCode = ""
                 while (true) {
                     val line = readLine(input) ?: break
                     if (line.isEmpty()) break
                     val idx = line.indexOf(':')
-                    if (idx > 0 && line.substring(0, idx).trim().equals("Content-Length", ignoreCase = true)) {
-                        contentLength = line.substring(idx + 1).trim().toIntOrNull() ?: 0
+                    if (idx > 0) {
+                        val header = line.substring(0, idx).trim()
+                        val value = line.substring(idx + 1).trim()
+                        if (header.equals("Content-Length", ignoreCase = true)) {
+                            contentLength = value.toIntOrNull() ?: 0
+                        } else if (header.equals("X-Device-Name", ignoreCase = true)) {
+                            clientName = value
+                        } else if (header.equals("X-Device-Code", ignoreCase = true)) {
+                            clientCode = value
+                        }
                     }
                 }
                 if (contentLength > MAX_BODY_BYTES) {
@@ -76,7 +89,8 @@ class LanServer(private val engine: SyncEngine) : Closeable {
                 val body = if (contentLength > 0) readExact(input, contentLength) else ByteArray(0)
                 val path = target.substringBefore('?')
                 val query = parseQuery(target.substringAfter('?', ""))
-                Log.i(TAG, "request $method $path from ${s.inetAddress?.hostAddress} body=${body.size}")
+                val host = s.inetAddress?.hostAddress.orEmpty()
+                Log.i(TAG, "request $method $path from $host body=${body.size}")
                 val response = route(method, path, query, body, code)
                 Log.i(TAG, "response $method $path status=${response.first} bytes=${response.third.size}")
                 SyncLog.add(
@@ -84,6 +98,14 @@ class LanServer(private val engine: SyncEngine) : Closeable {
                     if (response.first in 200..299) SyncLogLevel.DATA else SyncLogLevel.ERROR
                 )
                 writeResponse(s.getOutputStream(), response.first, response.second, response.third)
+                if (response.first in 200..299 && (path == "/snapshot" || path == "/content")) {
+                    onPeerSynced(
+                        clientName.takeIf { it.isNotBlank() } ?: host,
+                        clientCode.takeIf { it.isNotBlank() },
+                        host,
+                        System.currentTimeMillis()
+                    )
+                }
             } catch (_: Exception) {
                 runCatching {
                     writeResponse(s.getOutputStream(), 500, "text/plain", "error".toByteArray())

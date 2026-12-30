@@ -1,5 +1,6 @@
 package com.flashcard.app.core.sync
 
+import com.flashcard.app.core.annotate.AnnotationRecord
 import com.flashcard.app.core.content.ContentRef
 import com.flashcard.app.core.review.ReviewLog
 import com.flashcard.app.model.ReadingProgress
@@ -67,6 +68,32 @@ object SyncCodec {
         root.put("seenCounts", JSONObject().apply {
             snapshot.seenCounts.toSortedMap().forEach { (id, count) -> put(id, count) }
         })
+        val annotations = JSONArray()
+        for (record in snapshot.annotations) {
+            if (record.isInk) continue
+            annotations.put(JSONObject().apply {
+                put("id", record.id)
+                put("scope", record.scope)
+                put("targetId", record.targetId)
+                put("anchor", record.anchor)
+                put("blockIndex", record.blockIndex)
+                put("blockOffset", record.blockOffset)
+                put("startOffset", record.startOffset)
+                put("endOffset", record.endOffset)
+                put("kind", record.kind)
+                put("payload", record.payload)
+                put("colorArgb", record.colorArgb)
+                put("brushKind", record.brushKind)
+                put("brushSize", record.brushSize.toDouble())
+                put("brushEpsilon", record.brushEpsilon.toDouble())
+                put("layerW", record.layerW.toDouble())
+                put("layerH", record.layerH.toDouble())
+                put("createdAt", record.createdAt)
+                put("updatedAt", record.updatedAt)
+                put("deleted", record.deleted)
+            })
+        }
+        root.put("annotations", annotations)
         return root.toString()
     }
 
@@ -118,6 +145,36 @@ object SyncCodec {
         }
         val bookmarkedIds = readStringList(root.optJSONArray("bookmarkedIds"))
         val destroyedIds = readStringList(root.optJSONArray("destroyedIds"))
+        val annotations = ArrayList<AnnotationRecord>()
+        root.optJSONArray("annotations")?.let { array ->
+            for (i in 0 until array.length()) {
+                val o = array.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                if (id.isEmpty()) continue
+                if (o.optString("kind", "ink") == com.flashcard.app.core.annotate.AnnotationKind.INK) continue
+                annotations += AnnotationRecord(
+                    id = id,
+                    scope = o.optString("scope"),
+                    targetId = o.optString("targetId"),
+                    anchor = o.optString("anchor"),
+                    blockIndex = o.optInt("blockIndex", -1),
+                    blockOffset = o.optInt("blockOffset", 0),
+                    startOffset = o.optInt("startOffset", 0),
+                    endOffset = o.optInt("endOffset", 0),
+                    kind = o.optString("kind", "ink"),
+                    payload = o.optString("payload"),
+                    colorArgb = o.optInt("colorArgb", 0),
+                    brushKind = o.optString("brushKind", "pen"),
+                    brushSize = o.optDouble("brushSize", 0.0).toFloat(),
+                    brushEpsilon = o.optDouble("brushEpsilon", 0.01).toFloat(),
+                    layerW = o.optDouble("layerW", 0.0).toFloat(),
+                    layerH = o.optDouble("layerH", 0.0).toFloat(),
+                    createdAt = o.optLong("createdAt", 0L),
+                    updatedAt = o.optLong("updatedAt", 0L),
+                    deleted = o.optBoolean("deleted", false)
+                )
+            }
+        }
         return SyncSnapshot(
             schemaVersion = root.optInt("schemaVersion", 0),
             fsrsVersion = root.optInt("fsrsVersion", 0),
@@ -133,7 +190,8 @@ object SyncCodec {
             bookmarkedAt = readLongMap(root.optJSONObject("bookmarkedAt")),
             destroyedIds = destroyedIds,
             destroyedAt = readLongMap(root.optJSONObject("destroyedAt")),
-            seenCounts = readIntMap(root.optJSONObject("seenCounts"))
+            seenCounts = readIntMap(root.optJSONObject("seenCounts")),
+            annotations = annotations
         )
     }
 

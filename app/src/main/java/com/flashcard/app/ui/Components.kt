@@ -2,6 +2,7 @@ package com.flashcard.app.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
@@ -36,10 +38,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -73,10 +80,12 @@ fun TopBar(
     showExamToggle: Boolean = false,
     examOnly: Boolean = false,
     onToggleExamOnly: (() -> Unit)? = null,
+    penButton: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val haptics = rememberHaptics()
+    val skin = LocalCardSkin.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -103,6 +112,27 @@ fun TopBar(
                             ),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (skin.holo) {
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(skin.ink)
+                                    .border(2.dp, skin.borderColor, RoundedCornerShape(7.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                BasicText(
+                                    text = "H",
+                                    style = TextStyle(
+                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = skin.badgeInk
+                                    )
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
+                        }
                         BasicText(
                             text = bookTitle,
                             modifier = Modifier.weight(1f, fill = false),
@@ -114,7 +144,7 @@ fun TopBar(
                         Icon(
                             painter = painterResource(R.drawable.ic_ip_down),
                             contentDescription = "切换书籍",
-                            tint = Ink2,
+                            tint = if (skin.holo) skin.ink else Ink2,
                             modifier = Modifier.size(13.dp)
                         )
                     }
@@ -122,7 +152,9 @@ fun TopBar(
                     DropdownMenu(
                         expanded = menuOpen,
                         onDismissRequest = { menuOpen = false },
-                        modifier = Modifier.background(Color.White)
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (skin.holo) ShellPanel else Color.White)
                     ) {
                         books.forEach { book ->
                             DropdownMenuItem(
@@ -136,19 +168,34 @@ fun TopBar(
                                         modifier = Modifier.width(252.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        val coverRes = bookCoverRes(book.id)
                                         Box(
                                             modifier = Modifier
                                                 .size(32.dp)
                                                 .clip(RoundedCornerShape(8.dp))
-                                                .background(
-                                                    Brush.verticalGradient(
-                                                        listOf(
-                                                            parseCoverColor(book.coverStart),
-                                                            parseCoverColor(book.coverEnd)
-                                                        )
-                                                    )
+                                        ) {
+                                            if (coverRes != null) {
+                                                Image(
+                                                    painter = painterResource(coverRes),
+                                                    contentDescription = null,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
                                                 )
-                                        )
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(
+                                                            Brush.verticalGradient(
+                                                                listOf(
+                                                                    parseCoverColor(book.coverStart),
+                                                                    parseCoverColor(book.coverEnd)
+                                                                )
+                                                            )
+                                                        )
+                                                )
+                                            }
+                                        }
                                         Spacer(Modifier.width(10.dp))
                                         Column(Modifier.weight(1f)) {
                                             BasicText(
@@ -223,6 +270,8 @@ fun TopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                penButton?.invoke()
+
                 if (showExamToggle && onToggleExamOnly != null) {
                     ExamToggleButton(active = examOnly, onClick = onToggleExamOnly)
                 }
@@ -262,12 +311,23 @@ private fun parseCoverColor(value: String): Color =
 @Composable
 private fun ExamToggleButton(active: Boolean, onClick: () -> Unit) {
     val haptics = rememberHaptics()
+    val skin = LocalCardSkin.current
+    val shape = RoundedCornerShape(9.dp)
+    val surface = when {
+        !skin.holo -> Modifier
+            .clip(shape)
+            .background(if (active) Blue else Color.White)
+            .border(1.dp, if (active) Blue else Line, shape)
+        active -> Modifier
+            .clip(shape)
+            .background(Blue)
+            .border(2.5.dp, skin.borderColor, shape)
+        else -> Modifier.shellPanelSurface(skin, shape, shadowDp = 3f)
+    }
     Box(
         modifier = Modifier
             .size(32.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (active) Blue else Color.White)
-            .border(1.dp, if (active) Blue else Line, RoundedCornerShape(9.dp))
+            .then(surface)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -283,8 +343,8 @@ private fun ExamToggleButton(active: Boolean, onClick: () -> Unit) {
             style = TextStyle(
                 fontFamily = AppFont,
                 fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (active) Color.White else Ink2
+                fontWeight = if (skin.holo) FontWeight.Black else FontWeight.SemiBold,
+                color = if (active) Color.White else if (skin.holo) skin.ink else Ink2
             )
         )
     }
@@ -301,12 +361,33 @@ fun IpIconButton(
     iconSize: androidx.compose.ui.unit.Dp = 16.dp
 ) {
     val haptics = rememberHaptics()
+    val skin = LocalCardSkin.current
+    val shape = RoundedCornerShape(9.dp)
+    val surface = if (skin.holo) {
+        Modifier
+            .drawBehind {
+                val off = 3.dp.toPx()
+                val radius = shape.topStart.toPx(this.size, this)
+                drawRoundRect(
+                    color = skin.shadowColor,
+                    topLeft = Offset(off, off),
+                    size = this.size,
+                    cornerRadius = CornerRadius(radius, radius)
+                )
+            }
+            .clip(shape)
+            .background(skin.ink)
+            .border(2.5.dp, skin.borderColor, shape)
+    } else {
+        Modifier
+            .clip(shape)
+            .background(Color.White)
+            .border(1.dp, Line, shape)
+    }
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(9.dp))
-            .background(Color.White)
-            .border(1.dp, Line, RoundedCornerShape(9.dp))
+            .then(surface)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -320,7 +401,7 @@ fun IpIconButton(
         Icon(
             painter = painterResource(iconRes),
             contentDescription = contentDescription,
-            tint = tint,
+            tint = if (skin.holo) skin.badgeInk else tint,
             modifier = Modifier.size(iconSize)
         )
     }
@@ -434,9 +515,75 @@ fun RatingBar(
     onForgot: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
+    val skin = LocalCardSkin.current
+    val barSurface = if (skin.holo) {
+        Modifier
+            .background(Brush.verticalGradient(listOf(skin.panelTop, skin.panelBottom)))
+            .drawWithCache {
+                val band = 7.dp.toPx()
+                val divider = 2.5.dp.toPx()
+                val glow = Brush.radialGradient(
+                    colors = listOf(skin.glowColor, Color.Transparent),
+                    center = Offset(size.width * 0.88f, 0f),
+                    radius = size.width * 0.72f
+                )
+                val step = 15.dp.toPx()
+                val dotRadius = 1.15.dp.toPx()
+                val dots = ArrayList<Offset>()
+                var y = band + divider + step * 0.55f
+                while (y < size.height) {
+                    var x = step * 0.5f
+                    while (x < size.width) {
+                        dots.add(Offset(x, y))
+                        x += step
+                    }
+                    y += step
+                }
+                val burstRight = buildBurstPath(
+                    center = Offset(size.width * 0.93f, size.height * 0.58f),
+                    radius = 38.dp.toPx(),
+                    points = 12,
+                    innerRatio = 0.48f
+                )
+                val burstLeft = buildBurstPath(
+                    center = Offset(size.width * 0.07f, size.height * 0.52f),
+                    radius = 30.dp.toPx(),
+                    points = 10,
+                    innerRatio = 0.46f
+                )
+                onDrawBehind {
+                    drawRect(brush = glow)
+                    drawPath(burstLeft, skin.accent.copy(alpha = 0.10f))
+                    drawPath(burstRight, Color.White.copy(alpha = 0.55f))
+                    for (dot in dots) drawCircle(skin.dotColor, radius = dotRadius, center = dot)
+                    drawRect(
+                        brush = Brush.horizontalGradient(listOf(skin.headerTop, skin.headerBottom)),
+                        topLeft = Offset.Zero,
+                        size = Size(size.width, band)
+                    )
+                    val barH = band - 3.dp.toPx()
+                    var bx = size.width - 72.dp.toPx()
+                    var i = 0
+                    while (bx < size.width - 14.dp.toPx()) {
+                        val w = (1.2f + (i * 7 % 5) * 0.45f).dp.toPx()
+                        val gap = (1.4f + (i * 3 % 4) * 0.35f).dp.toPx()
+                        drawRect(
+                            color = skin.ink.copy(alpha = 0.75f),
+                            topLeft = Offset(bx, 1.5.dp.toPx()),
+                            size = Size(w, barH)
+                        )
+                        bx += w + gap
+                        i++
+                    }
+                    drawRect(
+                        color = skin.borderColor,
+                        topLeft = Offset(0f, band),
+                        size = Size(size.width, divider)
+                    )
+                }
+            }
+    } else {
+        Modifier
             .background(Color(0xB8F7F8FB))
             .drawBehind {
                 drawLine(
@@ -446,6 +593,11 @@ fun RatingBar(
                     strokeWidth = 1.dp.toPx()
                 )
             }
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(barSurface)
             .windowInsetsPadding(WindowInsets.navigationBars),
         contentAlignment = Alignment.Center
     ) {
@@ -507,7 +659,7 @@ fun StudyProgressContent(
                     .fillMaxWidth()
                     .height(3.dp)
                     .clip(RoundedCornerShape(99.dp))
-                    .background(Color(0xFFE3E9F2))
+                    .background(LineSoft)
             ) {
                 Box(
                     Modifier
@@ -592,6 +744,7 @@ private fun RateButton(
     modifier: Modifier = Modifier
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val skin = LocalCardSkin.current
     val haptics = rememberHaptics()
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -622,18 +775,51 @@ private fun RateButton(
             style = TextStyle(
                 fontFamily = AppFont,
                 fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.6.sp,
+                fontWeight = if (skin.holo) FontWeight.Black else FontWeight.SemiBold,
+                letterSpacing = if (skin.holo) 0.9.sp else 0.6.sp,
                 color = Ink
             )
         )
-        Spacer(Modifier.height(7.dp))
-        Box(
-            Modifier
-                .width(18.dp)
-                .height(4.dp)
-                .clip(RoundedCornerShape(99.dp))
-                .background(accent)
-        )
+        Spacer(Modifier.height(if (skin.holo) 8.dp else 7.dp))
+        if (skin.holo) {
+            Box(
+                Modifier
+                    .width(26.dp)
+                    .height(7.dp)
+                    .drawBehind {
+                        val r = 2.dp.toPx()
+                        val off = 1.5.dp.toPx()
+                        val w = size.width - off
+                        val h = size.height - off
+                        drawRoundRect(
+                            color = skin.shadowColor,
+                            topLeft = Offset(off, off),
+                            size = Size(w, h),
+                            cornerRadius = CornerRadius(r, r)
+                        )
+                        drawRoundRect(
+                            color = accent,
+                            topLeft = Offset.Zero,
+                            size = Size(w, h),
+                            cornerRadius = CornerRadius(r, r)
+                        )
+                        drawRoundRect(
+                            color = skin.borderColor,
+                            topLeft = Offset.Zero,
+                            size = Size(w, h),
+                            cornerRadius = CornerRadius(r, r),
+                            style = Stroke(width = 1.5.dp.toPx())
+                        )
+                    }
+            )
+        } else {
+            Box(
+                Modifier
+                    .width(18.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(accent)
+            )
+        }
     }
 }

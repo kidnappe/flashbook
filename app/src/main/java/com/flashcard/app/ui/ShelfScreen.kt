@@ -1,5 +1,6 @@
 package com.flashcard.app.ui
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -8,11 +9,13 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,9 +43,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,15 +64,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -76,14 +84,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.flashcard.app.R
+import com.flashcard.app.core.content.ContentStore
+import com.flashcard.app.core.content.DeletedBookSnapshot
 import com.flashcard.app.core.sync.SyncIndicator
 import com.flashcard.app.model.Book
 import com.flashcard.app.model.Card
 import com.flashcard.app.model.ExamScheduleStore
+import com.flashcard.app.model.ExerciseItem
 import com.flashcard.app.model.ReadingStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -101,6 +115,16 @@ enum class ShelfOpenMode(val id: String) {
 
 private fun hexColor(value: String): Color =
     Color(("FF" + value.removePrefix("#")).toLong(16))
+
+private data class PendingDelete(
+    val snapshot: DeletedBookSnapshot,
+    val title: String
+)
+
+private data class ShelfBookAction(
+    val bookId: String,
+    val fromCarousel: Boolean
+)
 
 /**
  * 上半部分书架排列：最近打开的书放在中间，其余已打开的书按打开先后
@@ -133,6 +157,16 @@ private fun arrangeShelfBooks(books: List<Book>, openHistory: List<String>): Lis
     return slots.filterNotNull()
 }
 
+/** 内置真实封面图；未收录的书籍继续使用渐变封面 */
+fun bookCoverRes(bookId: String): Int? = when (bookId) {
+    "methodology" -> R.drawable.book_cover_methodology
+    "marx_philosophy" -> R.drawable.book_cover_marx_philosophy
+    "marx_political_economy" -> R.drawable.book_cover_marx_political_economy
+    "socialism" -> R.drawable.book_cover_socialism
+    "sociology" -> R.drawable.book_cover_sociology
+    else -> null
+}
+
 @Composable
 fun BookCover(
     book: Book,
@@ -140,6 +174,39 @@ fun BookCover(
     compact: Boolean = false
 ) {
     val shape = RoundedCornerShape(if (compact) 8.dp else 11.dp)
+    val coverRes = bookCoverRes(book.id)
+    if (coverRes != null) {
+        Box(modifier = modifier.clip(shape)) {
+            Image(
+                painter = painterResource(coverRes),
+                contentDescription = book.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .drawBehind {
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(Color.Black.copy(alpha = 0.14f), Color.Transparent),
+                                startX = 0f,
+                                endX = size.width * 0.1f
+                            )
+                        )
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(Color.White.copy(alpha = 0.09f), Color.Transparent),
+                                startY = 0f,
+                                endY = size.height * 0.09f
+                            )
+                        )
+                    }
+                    .border(0.6.dp, Color.Black.copy(alpha = 0.07f), shape)
+            )
+        }
+        return
+    }
     val start = hexColor(book.coverStart)
     val end = hexColor(book.coverEnd)
     val ink = hexColor(book.coverText)
@@ -235,18 +302,76 @@ fun BookCover(
 }
 
 @Composable
+private fun BookCoverActionOverlay(
+    shape: RoundedCornerShape,
+    onDelete: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(Color.Black.copy(alpha = 0.52f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            BookActionButton(text = "删除", danger = true, onClick = onDelete)
+            BookActionButton(text = "取消", danger = false, onClick = onCancel)
+        }
+    }
+}
+
+@Composable
+private fun BookActionButton(
+    text: String,
+    danger: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (danger) Color(0xFFE53935) else Color.White.copy(alpha = 0.94f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        BasicText(
+            text = text,
+            style = TextStyle(
+                fontFamily = AppFont,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (danger) Color.White else Color(0xFF1F2937)
+            )
+        )
+    }
+}
+
+@Composable
 fun BookshelfCarousel(
     books: List<Book>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     onOpen: (Book) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    actionBookId: String? = null,
+    onLongPressBook: (Book) -> Unit = {},
+    onCancelAction: () -> Unit = {},
+    onDeleteBook: (Book) -> Unit = {}
 ) {
     if (books.isEmpty()) return
     val count = books.size
     val booksKey = books.map { it.id }
     val densityScope = LocalDensity.current
     val density = densityScope.density
+    val isTablet = LocalIsTablet.current
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     // 书本重排（如最近打开的书移至居中）时，轮转位置与新排列在同一帧对齐，避免跳变
@@ -257,10 +382,25 @@ fun BookshelfCarousel(
     val entrance = remember { Animatable(0f) }
     val latestSelect by rememberUpdatedState(onSelect)
     val latestOpen by rememberUpdatedState(onOpen)
+    val latestLongPressBook by rememberUpdatedState(onLongPressBook)
+    val latestCancelAction by rememberUpdatedState(onCancelAction)
+    val latestActionBookId by rememberUpdatedState(actionBookId)
     val latestPosition = position
     var snapJob by remember { mutableStateOf<Job?>(null) }
     var snapTarget by remember { mutableStateOf<Int?>(null) }
     val snapSpec = remember { spring<Float>(dampingRatio = 0.82f, stiffness = 320f) }
+    val longPressTimeout = LocalViewConfiguration.current.longPressTimeoutMillis
+    var pressCandidate by remember { mutableStateOf<Book?>(null) }
+    val longPressToken = remember { mutableIntStateOf(0) }
+    LaunchedEffect(pressCandidate) {
+        val book = pressCandidate ?: return@LaunchedEffect
+        delay(longPressTimeout)
+        if (pressCandidate?.id == book.id) {
+            pressCandidate = null
+            longPressToken.intValue += 1
+            latestLongPressBook(book)
+        }
+    }
 
     LaunchedEffect(booksKey, selectedIndex) {
         val target = selectedIndex.coerceIn(0, count - 1)
@@ -291,10 +431,16 @@ fun BookshelfCarousel(
         val bookHpx = with(densityScope) { bookH.toPx() }
         val pitchPx = with(densityScope) { (coverW * 0.66f + 8.dp).toPx() }
         val shelfYpx = heightPx * 0.87f
-        val ent = entrance.value
-        val displayPos = (position.value + dragSlides).coerceIn(0f, (count - 1).toFloat())
+        // 轮转中间值只在绘制/图层阶段读取，避免拖动/吸附时每帧重组整块书架
+        val zCenter by remember(count) {
+            derivedStateOf {
+                (position.value + dragSlides).roundToInt().coerceIn(0, (count - 1).coerceAtLeast(0))
+            }
+        }
 
         Canvas(Modifier.fillMaxSize()) {
+            val displayPos = (position.value + dragSlides).coerceIn(0f, (count - 1).toFloat())
+            val ent = entrance.value
             val cx = size.width / 2f
             drawCircle(
                 brush = Brush.radialGradient(
@@ -347,22 +493,7 @@ fun BookshelfCarousel(
 
         for (i in 0 until count) {
             val book = books[i]
-            val d = i - displayPos
-            val a = abs(d)
-            if (a > 2.45f) continue
-            val weight = if (a >= 1.48f) 0f else {
-                val c = cos(a / 1.48f * (PI / 2)).toFloat()
-                c * c * ent
-            }
-            val rail = (d * 2.4f + d * d * 0.5f) * density
-            val lift = 15f * density * weight
-            val x = d * pitchPx
-            val rotationY = (-d * 22f).coerceIn(-48f, 48f)
-            val scale = (0.84f + 0.16f * weight) * (0.92f + 0.08f * ent)
-            val alpha = ((if (a > 1.75f) (1f - (a - 1.75f) / 0.7f) else 1f) * (0.74f + 0.26f * ent))
-                .coerceIn(0f, 1f)
-            val z = 50f - a * 9f + weight * 7f
-            val baseCenterY = shelfYpx - bookHpx / 2f - lift + rail
+            val z = 50f - abs(i - zCenter) * 9f
             key(book.id) {
                 Box(
                     modifier = Modifier
@@ -370,17 +501,41 @@ fun BookshelfCarousel(
                         .zIndex(z)
                         .size(coverW, bookH)
                         .graphicsLayer {
-                            translationX = x
-                            translationY = baseCenterY - heightPx / 2f + (1f - ent) * 16f * density
-                            this.rotationY = rotationY
+                            val displayPos = (position.value + dragSlides).coerceIn(0f, (count - 1).toFloat())
+                            val ent = entrance.value
+                            val d = i - displayPos
+                            val a = abs(d)
+                            val weight = if (a >= 1.48f) 0f else {
+                                val c = cos(a / 1.48f * (PI / 2)).toFloat()
+                                c * c * ent
+                            }
+                            val rail = (d * 2.4f + d * d * 0.5f) * density
+                            val lift = 15f * density * weight
+                            translationX = d * pitchPx
+                            translationY = (shelfYpx - bookHpx / 2f - lift + rail) - heightPx / 2f + (1f - ent) * 16f * density
+                            rotationY = (-d * 22f).coerceIn(-48f, 48f)
+                            val scale = (0.84f + 0.16f * weight) * (0.92f + 0.08f * ent)
                             scaleX = scale
                             scaleY = scale
-                            this.alpha = alpha
+                            alpha = if (a > 2.45f) 0f else {
+                                ((if (a > 1.75f) (1f - (a - 1.75f) / 0.7f) else 1f) * (0.74f + 0.26f * ent))
+                                    .coerceIn(0f, 1f)
+                            }
                             cameraDistance = 14f * density
                             transformOrigin = TransformOrigin(0.5f, 0.82f)
+                            // 平板：书籍栅格进离屏层再变换，降低旋转期间的 GPU 重绘压力
+                            compositingStrategy = if (isTablet) CompositingStrategy.Offscreen else CompositingStrategy.Auto
                         }
                 ) {
                     BookCover(book = book, modifier = Modifier.fillMaxSize(), compact = false)
+                    if (actionBookId == book.id) {
+                        BookCoverActionOverlay(
+                            shape = RoundedCornerShape(11.dp),
+                            modifier = Modifier.matchParentSize(),
+                            onDelete = { onDeleteBook(book) },
+                            onCancel = onCancelAction
+                        )
+                    }
                 }
             }
         }
@@ -391,6 +546,11 @@ fun BookshelfCarousel(
                 .pointerInput(booksKey, count, pitchPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        val startToken = longPressToken.intValue
+                        val downHit = (latestPosition.value + dragSlides + (down.position.x - widthPx / 2f) / pitchPx)
+                            .roundToInt()
+                            .coerceIn(0, count - 1)
+                        pressCandidate = books[downHit]
                         val tracker = VelocityTracker()
                         tracker.addPosition(down.uptimeMillis, down.position)
                         var totalX = 0f
@@ -412,6 +572,7 @@ fun BookshelfCarousel(
                             totalY += delta.y
                             tracker.addPosition(change.uptimeMillis, change.position)
                             if (!dragging && !verticalLock && (abs(totalX) > slop || abs(totalY) > slop)) {
+                                pressCandidate = null
                                 if (abs(totalX) > abs(totalY) * 1.15f) {
                                     dragging = true
                                     // 接管正在进行的吸附动画：冻结当前视觉位置作为拖拽起点
@@ -424,6 +585,10 @@ fun BookshelfCarousel(
                                 }
                             }
                             if (verticalLock) break
+                            if (longPressToken.intValue != startToken) {
+                                change.consume()
+                                continue
+                            }
                             if (dragging) {
                                 dragSlides = dragOrigin - latestPosition.value - totalX / pitchPx
                                 val rawPos = latestPosition.value + dragSlides
@@ -443,6 +608,7 @@ fun BookshelfCarousel(
                                 change.consume()
                             }
                         }
+                        pressCandidate = null
 
                         if (dragging) {
                             val velocity = tracker.calculateVelocity().x
@@ -473,34 +639,38 @@ fun BookshelfCarousel(
                                 dragSlides = 0f
                                 snapTarget = null
                             }
-                        } else if (!verticalLock) {
-                            val centerX = widthPx / 2f
-                            val current = latestPosition.value.roundToInt().coerceIn(0, count - 1)
-                            val hit = (latestPosition.value + (last.position.x - centerX) / pitchPx)
-                                .roundToInt()
-                                .coerceIn(0, count - 1)
-                            // 点击任意书籍先进入卡片页/阅读页，再执行轮换动画
-                            haptics.confirm()
-                            latestOpen(books[hit])
-                            if (hit != current) {
-                                snapTarget = hit
-                                latestSelect(hit)
-                                snapJob?.cancel()
-                                snapJob = scope.launch {
-                                    coroutineScope {
-                                        launch {
-                                            latestPosition.animateTo(hit.toFloat(), snapSpec)
+                        } else if (!verticalLock && longPressToken.intValue == startToken) {
+                            if (latestActionBookId != null) {
+                                latestCancelAction()
+                            } else {
+                                val centerX = widthPx / 2f
+                                val current = latestPosition.value.roundToInt().coerceIn(0, count - 1)
+                                val hit = (latestPosition.value + (last.position.x - centerX) / pitchPx)
+                                    .roundToInt()
+                                    .coerceIn(0, count - 1)
+                                // 点击任意书籍先进入卡片页/阅读页，再执行轮换动画
+                                haptics.confirm()
+                                latestOpen(books[hit])
+                                if (hit != current) {
+                                    snapTarget = hit
+                                    latestSelect(hit)
+                                    snapJob?.cancel()
+                                    snapJob = scope.launch {
+                                        coroutineScope {
+                                            launch {
+                                                latestPosition.animateTo(hit.toFloat(), snapSpec)
+                                            }
+                                            launch {
+                                                animate(
+                                                    initialValue = dragSlides,
+                                                    targetValue = 0f,
+                                                    animationSpec = snapSpec
+                                                ) { value, _ -> dragSlides = value }
+                                            }
                                         }
-                                        launch {
-                                            animate(
-                                                initialValue = dragSlides,
-                                                targetValue = 0f,
-                                                animationSpec = snapSpec
-                                            ) { value, _ -> dragSlides = value }
-                                        }
+                                        dragSlides = 0f
+                                        snapTarget = null
                                     }
-                                    dragSlides = 0f
-                                    snapTarget = null
                                 }
                             }
                         }
@@ -523,12 +693,26 @@ fun ShelfScreen(
     onOpenBook: (Book) -> Unit,
     bookmarkedCards: List<Card> = emptyList(),
     onOpenFavorites: (String) -> Unit = {},
+    exercises: List<ExerciseItem> = emptyList(),
+    onOpenExercises: (String) -> Unit = {},
+    onOpenExamDocs: (String) -> Unit = {},
     onManualSync: () -> Unit,
     syncIndicator: SyncIndicator = SyncIndicator.NONE,
     showSyncIndicator: Boolean = true,
     syncing: Boolean = false
 ) {
     val context = LocalContext.current
+    val skin = LocalCardSkin.current
+    val store = remember(context) { ContentStore.get(context) }
+    val examDocs = remember(books) { ExamDocsRepository.load(context) }
+    var bookAction by remember { mutableStateOf<ShelfBookAction?>(null) }
+    var pendingDelete by remember { mutableStateOf<PendingDelete?>(null) }
+    LaunchedEffect(pendingDelete) {
+        if (pendingDelete != null) {
+            delay(3500L)
+            pendingDelete = null
+        }
+    }
     // 阅读器加载/返回过程中保持原排列，返回后再把最近打开的书重排到居中位置，
     // 避免打开瞬间书架在遮罩下重排跳动，也避免返回后居中错位。
     var frozenHistory by remember { mutableStateOf(openHistory) }
@@ -565,6 +749,24 @@ fun ShelfScreen(
         }
     }
     val scope = rememberCoroutineScope()
+    fun deleteBook(book: Book) {
+        bookAction = null
+        if (books.size <= 1) {
+            Toast.makeText(context, "至少保留一本书", Toast.LENGTH_SHORT).show()
+            return
+        }
+        scope.launch {
+            val snapshot = withContext(Dispatchers.IO) { store.deleteBook(book.id) } ?: return@launch
+            pendingDelete = PendingDelete(snapshot, book.title)
+        }
+    }
+    fun undoDelete() {
+        val pending = pendingDelete ?: return
+        pendingDelete = null
+        scope.launch {
+            withContext(Dispatchers.IO) { store.restoreDeletedBook(pending.snapshot) }
+        }
+    }
     val scrollState = rememberScrollState()
     val haptics = rememberHaptics()
     val examRevision by ExamScheduleStore.revision.collectAsState()
@@ -578,19 +780,25 @@ fun ShelfScreen(
         else -> 3
     }
 
+    val shelfBackdrop = if (skin.holo) {
+        Modifier.skinBackdrop(skin)
+    } else {
+        Modifier.background(
+            Brush.verticalGradient(
+                listOf(
+                    Color(0xFFECEEFC),
+                    Color(0xFFF2F4FD),
+                    BaseAppBg,
+                    BaseAppBg
+                )
+            )
+        )
+    }
+    Box(Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color(0xFFECEEFC),
-                        Color(0xFFF2F4FD),
-                        AppBg,
-                        AppBg
-                    )
-                )
-            )
+            .then(shelfBackdrop)
             .verticalScroll(scrollState)
             .statusBarsPadding()
     ) {
@@ -600,12 +808,18 @@ fun ShelfScreen(
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
+            val modeButtonSurface = if (skin.holo) {
+                Modifier.shellPanelSurface(skin, CircleShape, shadowDp = 3f)
+            } else {
+                Modifier
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.9f))
                     .border(1.dp, Line, CircleShape)
+            }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .then(modeButtonSurface)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -637,7 +851,7 @@ fun ShelfScreen(
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(CircleShape)
+                    .then(if (skin.holo) Modifier.shellPanelSurface(skin, CircleShape, shadowDp = 3f) else Modifier.clip(CircleShape))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -684,7 +898,7 @@ fun ShelfScreen(
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(CircleShape)
+                    .then(if (skin.holo) Modifier.shellPanelSurface(skin, CircleShape, shadowDp = 3f) else Modifier.clip(CircleShape))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -706,7 +920,7 @@ fun ShelfScreen(
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(CircleShape)
+                    .then(if (skin.holo) Modifier.shellPanelSurface(skin, CircleShape, shadowDp = 3f) else Modifier.clip(CircleShape))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -730,9 +944,13 @@ fun ShelfScreen(
             stats = stats,
             exams = exams,
             bookmarkedCards = bookmarkedCards,
+            exercises = exercises,
             selectedBook = carouselBooks.getOrNull(selected),
+            examDocs = examDocs,
             onEditExams = { examEditorOpen = true },
-            onOpenFavorites = onOpenFavorites
+            onOpenFavorites = onOpenFavorites,
+            onOpenExercises = onOpenExercises,
+            onOpenExamDocs = onOpenExamDocs
         )
 
         Spacer(Modifier.height(8.dp))
@@ -752,8 +970,21 @@ fun ShelfScreen(
                 books = carouselBooks,
                 selectedIndex = selected,
                 onSelect = { selected = it },
-                onOpen = onOpenBook,
-                modifier = Modifier.fillMaxWidth()
+                onOpen = { book ->
+                    if (bookAction != null) {
+                        bookAction = null
+                    } else {
+                        onOpenBook(book)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                actionBookId = bookAction?.takeIf { it.fromCarousel }?.bookId,
+                onLongPressBook = { book ->
+                    haptics.confirm()
+                    bookAction = ShelfBookAction(book.id, fromCarousel = true)
+                },
+                onCancelAction = { bookAction = null },
+                onDeleteBook = { book -> deleteBook(book) }
             )
             Row(
                 modifier = Modifier
@@ -801,10 +1032,21 @@ fun ShelfScreen(
                             book = book,
                             percent = percent,
                             modifier = Modifier.weight(1f),
+                            actionsVisible = bookAction?.let { it.bookId == book.id && !it.fromCarousel } == true,
                             onClick = {
+                                if (bookAction != null) {
+                                    bookAction = null
+                                } else {
+                                    haptics.confirm()
+                                    onOpenBook(book)
+                                }
+                            },
+                            onLongClick = {
                                 haptics.confirm()
-                                onOpenBook(book)
-                            }
+                                bookAction = ShelfBookAction(book.id, fromCarousel = false)
+                            },
+                            onDelete = { deleteBook(book) },
+                            onCancel = { bookAction = null }
                         )
                     }
                     repeat(gridColumns - rowBooks.size) {
@@ -814,6 +1056,56 @@ fun ShelfScreen(
             }
         }
         Spacer(Modifier.height(8.dp).navigationBarsPadding())
+    }
+
+    pendingDelete?.let { pending ->
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xEE1F2937))
+                .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BasicText(
+                text = "已删除《${pending.title}》",
+                style = TextStyle(
+                    fontFamily = AppFont,
+                    fontSize = 13.5.sp,
+                    color = Color.White
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.width(12.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {
+                            haptics.tap()
+                            undoDelete()
+                        }
+                    )
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                BasicText(
+                    text = "撤销",
+                    style = TextStyle(
+                        fontFamily = AppFont,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF8AB4FF)
+                    )
+                )
+            }
+        }
+    }
     }
 
     if (examEditorOpen) {
@@ -833,20 +1125,37 @@ private fun BookGridItem(
     book: Book,
     percent: Int,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    actionsVisible: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
+    onDelete: () -> Unit = {},
+    onCancel: () -> Unit = {}
 ) {
+    val latestClick by rememberUpdatedState(onClick)
+    val latestLongClick by rememberUpdatedState(onLongClick)
     Column(
-        modifier = modifier.clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-            onClick = onClick
-        )
+        modifier = modifier.pointerInput(book.id) {
+            detectTapGestures(
+                onTap = { latestClick() },
+                onLongPress = { latestLongClick() }
+            )
+        }
     ) {
-        BookCover(
-            book = book,
-            modifier = Modifier.fillMaxWidth().aspectRatio(0.68f),
-            compact = true
-        )
+        Box {
+            BookCover(
+                book = book,
+                modifier = Modifier.fillMaxWidth().aspectRatio(0.68f),
+                compact = true
+            )
+            if (actionsVisible) {
+                BookCoverActionOverlay(
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.matchParentSize(),
+                    onDelete = onDelete,
+                    onCancel = onCancel
+                )
+            }
+        }
         Spacer(Modifier.height(9.dp))
         BasicText(
             text = book.title,

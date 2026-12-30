@@ -1,6 +1,8 @@
 package com.flashcard.app.core.sync
 
 import android.util.Log
+import com.flashcard.app.core.annotate.AnnotationRecord
+import com.flashcard.app.core.annotate.AnnotationStore
 import com.flashcard.app.core.content.ContentImportResult
 import com.flashcard.app.core.content.ContentRef
 import com.flashcard.app.core.content.ContentStore
@@ -21,6 +23,7 @@ class SyncEngine(
     private val store: SyncStore,
     private val content: ContentStore,
     private val meta: MetaDao,
+    private val annotations: AnnotationStore,
     private val clock: () -> Long = System::currentTimeMillis
 ) {
     /** 收藏/销毁/眼睛计数等同步状态更新后递增，界面据此刷新 */
@@ -43,7 +46,8 @@ class SyncEngine(
             bookmarkedAt = readLongMap(KEY_BOOKMARKED_AT),
             destroyedIds = readStringSet(KEY_DESTROYED).sorted(),
             destroyedAt = readLongMap(KEY_DESTROYED_AT),
-            seenCounts = readIntMap(KEY_SEEN_COUNTS)
+            seenCounts = readIntMap(KEY_SEEN_COUNTS),
+            annotations = annotations.all().filter { !it.isInk }
         )
         Log.i(
             TAG,
@@ -52,9 +56,28 @@ class SyncEngine(
                 "content=${snapshot.contentRef?.contentVersion}/${snapshot.contentRef?.contentHash?.take(8)} " +
                 "examChars=${snapshot.examSchedule.length} examUpdatedAt=${snapshot.examScheduleUpdatedAt} " +
                 "bookmarks=${snapshot.bookmarkedIds.size} destroyed=${snapshot.destroyedIds.size} " +
-                "seen=${snapshot.seenCounts.size}"
+                "seen=${snapshot.seenCounts.size} annotations=${snapshot.annotations.size}"
         )
         return snapshot
+    }
+
+    /** 文本标注按 id + updatedAt 合并，返回新增/更新的记录数（墨迹不参与同步） */
+    private fun mergeLocalAnnotations(remote: SyncSnapshot): Int {
+        val local = annotations.all().filter { !it.isInk }
+        val remoteMarks = remote.annotations.filter { !it.isInk }
+        val merged = SyncMerge.mergeAnnotations(local, remoteMarks)
+        val localById = local.associateBy { it.id }
+        val changed = ArrayList<AnnotationRecord>()
+        for (record in merged) {
+            val old = localById[record.id]
+            if (old == null || old.updatedAt != record.updatedAt ||
+                old.deleted != record.deleted || old.payload != record.payload
+            ) {
+                changed += record
+            }
+        }
+        if (changed.isNotEmpty()) annotations.upsertFromSync(changed)
+        return changed.size
     }
 
     /** 旧版本可能只写入考试 JSON 没有写时间戳，这里用 1 作为历史版本占位，后续编辑会写入真实时间 */
@@ -196,6 +219,7 @@ class SyncEngine(
         val progressChanged = countProgressChanged(localProgress, mergedProgress)
         mergeExamSchedule(remote)
         val (bookmarksUpdated, destroyedUpdated, seenUpdated) = mergeLocalFlags(remote)
+        val annotationsUpdated = mergeLocalAnnotations(remote)
 
         Log.i(
             TAG,
@@ -204,12 +228,14 @@ class SyncEngine(
                 "content=${remote.contentRef?.contentVersion}/${remote.contentRef?.contentHash?.take(8)} " +
                 "examChars=${remote.examSchedule.length} examUpdatedAt=${remote.examScheduleUpdatedAt} " +
                 "bookmarks=${remote.bookmarkedIds.size} destroyed=${remote.destroyedIds.size} " +
-                "seen=${remote.seenCounts.size} mismatch=$mismatch"
+                "seen=${remote.seenCounts.size} annotations=${remote.annotations.size} " +
+                "annotationsUpdated=$annotationsUpdated mismatch=$mismatch"
         )
         SyncLog.add(
             "对端快照：日志 ${remote.reviewLogs.size}，进度 ${remote.readingProgress.size}，" +
                 "收藏 ${remote.bookmarkedIds.size}，销毁 ${remote.destroyedIds.size}，" +
-                "眼睛计数 ${remote.seenCounts.size}，考试字符 ${remote.examSchedule.length}",
+                "眼睛计数 ${remote.seenCounts.size}，标注 ${remote.annotations.size}，" +
+                "考试字符 ${remote.examSchedule.length}",
             SyncLogLevel.DATA
         )
         if (mismatch) {
@@ -229,7 +255,8 @@ class SyncEngine(
                 schemaMismatch = true,
                 bookmarksUpdated = bookmarksUpdated,
                 destroyedUpdated = destroyedUpdated,
-                seenUpdated = seenUpdated
+                seenUpdated = seenUpdated,
+                annotationsUpdated = annotationsUpdated
             )
         }
 
@@ -254,7 +281,8 @@ class SyncEngine(
             schemaMismatch = false,
             bookmarksUpdated = bookmarksUpdated,
             destroyedUpdated = destroyedUpdated,
-            seenUpdated = seenUpdated
+            seenUpdated = seenUpdated,
+            annotationsUpdated = annotationsUpdated
         )
     }
 

@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flashcard.app.model.Card
@@ -95,32 +97,27 @@ fun LayersStructureCard(
     paperTint: Color? = null,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(28.dp)
+    val skin = LocalCardSkin.current
+    val shape = RoundedCornerShape(skin.radiusDp.dp)
     val padH = if (compact) 19.dp else 24.dp
     val padTop = if (compact) 19.dp else 24.dp
     val padBottom = if (compact) 14.dp else 18.dp
-    val accent = LocalCardAccent.current
-    val badge = if (accent.warm) KindBadgeColors(accent.soft, accent.deep) else kindBadgeColors(card.kind)
+    val badge = if (!skin.holo) kindBadgeColors(card.kind) else KindBadgeColors(skin.badgeBg, skin.badgeInk)
+    // 墨迹锚点：滚动时同步偏移，让笔迹跟随卡片内容
+    val inkAnchor = LocalCardInkAnchor.current
+    val scroll = rememberScrollState()
+    LaunchedEffect(scroll.value) { inkAnchor?.scrollY = scroll.value }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .shadow(
-                elevation = 18.dp,
+            .cardSkinSurface(
+                skin = skin,
                 shape = shape,
-                ambientColor = Color(0x440F172A),
-                spotColor = Color(0x440F172A)
+                paperTint = paperTint,
+                back = false,
+                softElevationDp = 18f
             )
-            .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        paperTint ?: Color.White,
-                        if (paperTint != null) lerp(paperTint, Color(0xFFD64545), 0.05f) else Color(0xFFFCFDFF)
-                    )
-                )
-            )
-            .border(1.dp, if (paperTint != null) Color(0xE6EFD3CD) else Color(0xE6DDE3EE), shape)
     ) {
         Column(
             modifier = Modifier
@@ -133,6 +130,7 @@ fun LayersStructureCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -158,13 +156,27 @@ fun LayersStructureCard(
                             fontFamily = AppFont,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Medium,
-                            color = Muted
+                            color = skin.muted
                         )
                     )
+                    val cardTags = remember(card.tagsJson) { card.tags() }
+                    if (cardTags.isNotEmpty()) {
+                        CardMetaBadge(tags = cardTags)
+                    }
                     if (onOpenMindMap != null) {
-                        Spacer(Modifier.width(2.dp))
                         MindMapChip(onClick = onOpenMindMap)
                     }
+                    BasicText(
+                        text = card.chapter,
+                        modifier = Modifier.weight(1f),
+                        style = TextStyle(
+                            fontFamily = AppFont,
+                            fontSize = 10.5.sp,
+                            color = skin.muted
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -176,15 +188,19 @@ fun LayersStructureCard(
             }
 
             Spacer(Modifier.height(if (compact) 10.dp else 12.dp))
-            BasicText(
-                text = "思想政治教育方法论的层次结构",
+            ClozeText(
+                block = null,
+                fallbackText = "思想政治教育方法论的层次结构",
                 style = TextStyle(
                     fontFamily = AppFont,
                     fontSize = if (compact) 17.sp else 19.sp,
                     lineHeight = if (compact) 23.sp else 26.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Ink
-                )
+                    color = skin.ink
+                ),
+                defaultVisible = true,
+                annotationTargetId = card.id,
+                annotationAnchor = "card_title"
             )
             Spacer(Modifier.height(4.dp))
             BasicText(
@@ -192,21 +208,28 @@ fun LayersStructureCard(
                 style = TextStyle(
                     fontFamily = AppFont,
                     fontSize = 11.5.sp,
-                    color = Muted
+                    color = skin.muted
                 )
             )
 
             Spacer(Modifier.height(if (compact) 10.dp else 12.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.dp)
+                    .inkBlockAnchor("struct:header")
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(scroll),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 structureLayers.forEach { layer ->
                     LayerRow(
                         layer = layer,
+                        cardId = card.id,
                         initiallyExpanded = !layersDefaultCollapsed,
                         knowledge = knowledge,
                         clozeBlocks = clozeBlocks,
@@ -214,9 +237,21 @@ fun LayersStructureCard(
                         onOpenNode = onOpenNode
                     )
                 }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.dp)
+                        .inkBlockAnchor("struct:end")
+                )
             }
 
             Spacer(Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.dp)
+                    .inkBlockAnchor("struct:footer")
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -227,16 +262,16 @@ fun LayersStructureCard(
                     style = TextStyle(
                         fontFamily = AppFont,
                         fontSize = 10.5.sp,
-                        color = Muted
+                        color = skin.muted
                     )
                 )
                 BasicText(
-                    text = (index + 1).toString().padStart(2, '0'),
+                    text = if (skin.holo) "DROP / ${(index + 1).toString().padStart(2, '0')}" else (index + 1).toString().padStart(2, '0'),
                     style = TextStyle(
-                        fontFamily = AppFont,
+                        fontFamily = if (skin.holo) androidx.compose.ui.text.font.FontFamily.Monospace else AppFont,
                         fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color(0xFF9AA4B5)
+                        fontWeight = if (skin.holo) FontWeight.Bold else FontWeight.Medium,
+                        color = if (!skin.holo) Color(0xFF9AA4B5) else skin.accentDeep
                     )
                 )
             }
@@ -247,6 +282,7 @@ fun LayersStructureCard(
 @Composable
 private fun LayerRow(
     layer: StructureLayer,
+    cardId: String,
     initiallyExpanded: Boolean,
     knowledge: KnowledgeGraph,
     clozeBlocks: List<ClozeBlock> = emptyList(),
@@ -262,13 +298,19 @@ private fun LayerRow(
     val rowShape = RoundedCornerShape(14.dp)
     val haptics = rememberHaptics()
     val accent = LocalCardAccent.current
+    val skin = LocalCardSkin.current
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(rowShape)
-            .background(if (expanded) accent.soft else accent.rowBg)
-            .border(1.dp, if (expanded) accent.softBorder else accent.softBorder.copy(alpha = 0.45f), rowShape)
+            .inkBlockAnchor("struct:layer:${layer.name}")
+            .skinInnerBlock(
+                skin = skin,
+                shape = rowShape,
+                classicBg = if (expanded) accent.soft else accent.rowBg,
+                classicBorder = if (expanded) accent.softBorder else accent.softBorder.copy(alpha = 0.45f),
+                expanded = expanded
+            )
     ) {
         Row(
             modifier = Modifier
@@ -284,8 +326,22 @@ private fun LayerRow(
                 modifier = Modifier
                     .size(24.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (expanded) accent.deep else Color.White)
-                    .border(1.dp, if (expanded) accent.deep else accent.softBorder, RoundedCornerShape(8.dp)),
+                    .background(
+                        when {
+                            expanded -> if (skin.holo) skin.badgeBg else accent.deep
+                            skin.holo -> Color.White.copy(alpha = 0.82f)
+                            else -> Color.White
+                        }
+                    )
+                    .border(
+                        if (skin.holo) 1.5.dp else 1.dp,
+                        when {
+                            skin.holo -> skin.borderColor
+                            expanded -> accent.deep
+                            else -> accent.softBorder
+                        },
+                        RoundedCornerShape(8.dp)
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 BasicText(
@@ -294,7 +350,11 @@ private fun LayerRow(
                         fontFamily = AppFont,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (expanded) Color.White else Ink2
+                        color = when {
+                            expanded -> if (skin.holo) skin.badgeInk else Color.White
+                            skin.holo -> skin.ink
+                            else -> Ink2
+                        }
                     )
                 )
             }
@@ -306,25 +366,33 @@ private fun LayerRow(
                         fontFamily = AppFont,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
-                        color = Muted
+                        color = skin.muted
                     )
                 )
-                BasicText(
-                    text = layer.name,
+                ClozeText(
+                    block = null,
+                    fallbackText = layer.name,
                     style = TextStyle(
                         fontFamily = AppFont,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Ink
-                    )
+                        color = skin.ink
+                    ),
+                    defaultVisible = true,
+                    annotationTargetId = cardId,
+                    annotationAnchor = "layer_name:${layer.name}"
                 )
-                BasicText(
-                    text = layer.summary,
+                ClozeText(
+                    block = null,
+                    fallbackText = layer.summary,
                     style = TextStyle(
                         fontFamily = AppFont,
                         fontSize = 11.sp,
-                        color = Ink2
-                    )
+                        color = skin.bodyInk
+                    ),
+                    defaultVisible = true,
+                    annotationTargetId = cardId,
+                    annotationAnchor = "layer_summary:${layer.name}"
                 )
             }
             BasicText(
@@ -333,7 +401,7 @@ private fun LayerRow(
                 style = TextStyle(
                     fontFamily = AppFont,
                     fontSize = 14.sp,
-                    color = Muted
+                    color = skin.muted
                 )
             )
         }
@@ -349,8 +417,8 @@ private fun LayerRow(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(1.dp)
-                        .background(accent.softBorder)
+                        .height(if (skin.holo) 1.5.dp else 1.dp)
+                        .background(if (skin.holo) skin.borderColor.copy(alpha = 0.35f) else accent.softBorder)
                 )
                 Spacer(Modifier.height(8.dp))
                 ClozeText(
@@ -360,9 +428,12 @@ private fun LayerRow(
                         fontFamily = AppFont,
                         fontSize = 11.5.sp,
                         lineHeight = 17.sp,
-                        color = Ink2
+                        color = skin.bodyInk
                     ),
-                    defaultVisible = clozeDefaultVisible
+                    defaultVisible = clozeDefaultVisible,
+                    annotationTargetId = cardId,
+                    annotationAnchor = clozeBlocks.clozeByLabel("子项：", layer.name)?.id
+                        ?: "layer_detail:${layer.name}"
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(
@@ -371,9 +442,14 @@ private fun LayerRow(
                 ) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White)
-                            .border(1.dp, accent.softBorder, RoundedCornerShape(8.dp))
+                            .skinInnerBlock(
+                                skin = skin,
+                                shape = RoundedCornerShape(8.dp),
+                                classicBg = Color.White,
+                                classicBorder = accent.softBorder,
+                                shadowDp = 1.5f,
+                                borderDp = 1.2f
+                            )
                             .clickable {
                                 haptics.tap()
                                 onOpenNode(knowledge.nodeForConcept(layer.conceptId))

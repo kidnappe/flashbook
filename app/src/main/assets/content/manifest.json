@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 3,
+  "contentVersion": 18,
+  "generatedAt": "2026-12-31 00:00:00",
+  "scope": "full",
+  "bookIds": [
+    "marx_philosophy",
+    "marx_political_economy",
+    "methodology",
+    "socialism",
+    "sociology"
+  ],
+  "books": {
+    "marx_philosophy": {
+      "bookVersion": 1,
+      "contentHash": "sha256:fb7e2d3c80b1036ee3ceab71281cce75e7c1cf6d6f493fd508c23230aca336f8",
+      "files": [
+        "books/marx_philosophy/book.md",
+        "books/marx_philosophy/cards.json",
+        "books/marx_philosophy/concepts.json",
+        "books/marx_philosophy/cover.json",
+        "books/marx_philosophy/exam_doc.md",
+        "books/marx_philosophy/exercises.json",
+        "books/marx_philosophy/meta.json",
+        "books/marx_philosophy/relations.json"
+      ]
+    },
+    "marx_political_economy": {
+      "bookVersion": 1,
+      "contentHash": "sha256:b62d59d4f3cc22dd7d77b9e8bba579358ec71fb91c2085779f3bb1484ba2564f",
+      "files": [
+        "books/marx_political_economy/book.md",
+        "books/marx_political_economy/cards.json",
+        "books/marx_political_economy/concepts.json",
+        "books/marx_political_economy/cover.json",
+        "books/marx_political_economy/exam_doc.md",
+        "books/marx_political_economy/exercises.json",
+        "books/marx_political_economy/meta.json",
+        "books/marx_political_economy/objective/cards.json",
+        "books/marx_political_economy/objective/questions.json",
+        "books/marx_political_economy/relations.json"
+      ]
+    },
+    "methodology": {
+      "bookVersion": 1,
+      "contentHash": "sha256:641e14b30f3613fa93c3ada1451222decd560b1c4b26eb12144d7832e709a23c",
+      "files": [
+        "books/methodology/book.md",
+        "books/methodology/cards.json",
+        "books/methodology/concepts.json",
+        "books/methodology/cover.json",
+        "books/methodology/exam_doc.md",
+        "books/methodology/exercises.json",
+        "books/methodology/meta.json",
+        "books/methodology/relations.json"
+      ]
+    },
+    "socialism": {
+      "bookVersion": 1,
+      "contentHash": "sha256:e75b805fe6e0aa0918d4ebd12ad6776c8e26c1fc3e07026d97215be69b390c7c",
+      "files": [
+        "books/socialism/book.md",
+        "books/socialism/cards.json",
+        "books/socialism/concepts.json",
+        "books/socialism/cover.json",
+        "books/socialism/exercises.json",
+        "books/socialism/meta.json",
+        "books/socialism/relations.json"
+      ]
+    },
+    "sociology": {
+      "bookVersion": 3,
+      "contentHash": "sha256:cea836969439f6c7dd972ebec33002632ac1ff9499474ef3b1fb54929cd3831e",
+      "files": [
+        "books/sociology/book.md",
+        "books/sociology/cards.json",
+        "books/sociology/concepts.json",
+        "books/sociology/cover.json",
+        "books/sociology/exam_doc.md",
+        "books/sociology/exercises.json",
+        "books/sociology/meta.json",
+        "books/sociology/pdf/sociology.pdf",
+        "books/sociology/pdf/sociology_index.json",
+        "books/sociology/relations.json"
+      ]
+    }
+  },
+  "files": [
+    "books/marx_philosophy/book.md",
+    "books/marx_philosophy/cards.json",
+    "books/marx_philosophy/concepts.json",
+    "books/marx_philosophy/cover.json",
+    "books/marx_philosophy/exam_doc.md",
+    "books/marx_philosophy/exercises.json",
+    "books/marx_philosophy/meta.json",
+    "books/marx_philosophy/relations.json",
+    "books/marx_political_economy/book.md",
+    "books/marx_political_economy/cards.json",
+    "books/marx_political_economy/concepts.json",
+    "books/marx_political_economy/cover.json",
+    "books/marx_political_economy/exam_doc.md",
+    "books/marx_political_economy/exercises.json",
+    "books/marx_political_economy/meta.json",
+    "books/marx_political_economy/objective/cards.json",
+    "books/marx_political_economy/objective/questions.json",
+    "books/marx_political_economy/relations.json",
+    "books/methodology/book.md",
+    "books/methodology/cards.json",
+    "books/methodology/concepts.json",
+    "books/methodology/cover.json",
+    "books/methodology/exam_doc.md",
+    "books/methodology/exercises.json",
+    "books/methodology/meta.json",
+    "books/methodology/relations.json",
+    "books/socialism/book.md",
+    "books/socialism/cards.json",
+    "books/socialism/concepts.json",
+    "books/socialism/cover.json",
+    "books/socialism/exercises.json",
+    "books/socialism/meta.json",
+    "books/socialism/relations.json",
+    "books/sociology/book.md",
+    "books/sociology/cards.json",
+    "books/sociology/concepts.json",
+    "books/sociology/cover.json",
+    "books/sociology/exam_doc.md",
+    "books/sociology/exercises.json",
+    "books/sociology/meta.json",
+    "books/sociology/pdf/sociology.pdf",
+    "books/sociology/pdf/sociology_index.json",
+    "books/sociology/relations.json"
+  ],
+  "contentHash": "sha256:054d5fae30286291f7af8f96945dcc70451bbef7ed0314bcb72ba0365da4f72c",
+  "counts": {
+    "cards": 783,
+    "concepts": 3693,
+    "relations": 4780,
+    "clozeBlocks": 1594
+  }
+}

@@ -33,6 +33,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +50,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flashcard.app.model.Card
@@ -81,30 +84,25 @@ fun MultiLevelConceptCard(
     modifier: Modifier = Modifier
 ) {
     var detailId by remember(card.id) { mutableStateOf<String?>(null) }
+    // 墨迹按层级独立：根层为 ""，进入子层为 "L:<conceptId>"，返回后恢复根层笔迹
+    val inkAnchor = LocalCardInkAnchor.current
+    SideEffect { inkAnchor?.layerKey = detailId?.let { "L:$it" } ?: "" }
     val children = remember(concept.id, knowledge, examOnly) {
         knowledge.childItems(concept.id).filter { !examOnly || it.second.examScope }
     }
-    val shape = RoundedCornerShape(28.dp)
+    val skin = LocalCardSkin.current
+    val shape = RoundedCornerShape(skin.radiusDp.dp)
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .shadow(
-                elevation = 18.dp,
+            .cardSkinSurface(
+                skin = skin,
                 shape = shape,
-                ambientColor = Color(0x440F172A),
-                spotColor = Color(0x440F172A)
+                paperTint = paperTint,
+                back = false,
+                softElevationDp = 18f
             )
-            .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        paperTint ?: Color.White,
-                        if (paperTint != null) lerp(paperTint, Color(0xFFD64545), 0.05f) else Color(0xFFFCFDFF)
-                    )
-                )
-            )
-            .border(1.dp, if (paperTint != null) Color(0xE6EFD3CD) else Color(0xE6DDE3EE), shape)
     ) {
         AnimatedContent(
             targetState = detailId,
@@ -179,9 +177,16 @@ private fun StructureView(
     val padH = if (compact) 19.dp else 24.dp
     val padTop = if (compact) 19.dp else 24.dp
     val padBottom = if (compact) 14.dp else 18.dp
+    val skin = LocalCardSkin.current
     val accent = LocalCardAccent.current
-    val badge = if (accent.warm) KindBadgeColors(accent.soft, accent.deep) else kindBadgeColors(card.kind)
+    val badge = when {
+        accent.warm -> KindBadgeColors(accent.soft, accent.deep)
+        !skin.holo -> kindBadgeColors(card.kind)
+        else -> KindBadgeColors(skin.badgeBg, skin.badgeInk)
+    }
     val scroll = rememberScrollState()
+    val inkAnchor = LocalCardInkAnchor.current
+    LaunchedEffect(scroll.value) { inkAnchor?.scrollY = scroll.value }
 
     Column(
         modifier = Modifier
@@ -194,8 +199,9 @@ private fun StructureView(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
+                modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Start
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -213,20 +219,33 @@ private fun StructureView(
                         )
                     )
                 }
-                Spacer(Modifier.width(7.dp))
                 BasicText(
                     text = "知识结构",
                     style = TextStyle(
                         fontFamily = AppFont,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
-                        color = Muted
+                        color = skin.muted
                     )
                 )
+                val cardTags = remember(card.tagsJson) { card.tags() }
+                if (cardTags.isNotEmpty()) {
+                    CardMetaBadge(tags = cardTags)
+                }
                 if (onOpenMindMap != null) {
-                    Spacer(Modifier.width(7.dp))
                     MindMapChip(onClick = onOpenMindMap)
                 }
+                BasicText(
+                    text = card.chapter,
+                    modifier = Modifier.weight(1f),
+                    style = TextStyle(
+                        fontFamily = AppFont,
+                        fontSize = 11.sp,
+                        color = skin.muted
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -238,15 +257,19 @@ private fun StructureView(
         }
 
         Spacer(Modifier.height(14.dp))
-        BasicText(
-            text = concept.name,
+        ClozeText(
+            block = null,
+            fallbackText = concept.name,
             style = TextStyle(
                 fontFamily = AppFont,
                 fontSize = if (compact) 19.sp else 21.sp,
                 lineHeight = if (compact) 25.sp else 28.sp,
                 fontWeight = FontWeight.Bold,
-                color = Ink
-            )
+                color = skin.ink
+            ),
+            defaultVisible = true,
+            annotationTargetId = card.id,
+            annotationAnchor = "concept_name"
         )
 
         val parentBlock = clozeBlocks.clozeById("parent")
@@ -255,9 +278,14 @@ private fun StructureView(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(accent.soft)
-                    .border(1.dp, accent.softBorder, RoundedCornerShape(14.dp))
+                    .skinInnerBlock(
+                        skin = skin,
+                        shape = RoundedCornerShape(14.dp),
+                        classicBg = accent.soft,
+                        classicBorder = accent.softBorder,
+                        shadowDp = 2.5f,
+                        borderDp = 1.8f
+                    )
                     .padding(horizontal = 13.dp, vertical = 11.dp)
             ) {
                 ClozeText(
@@ -267,14 +295,22 @@ private fun StructureView(
                         fontFamily = AppFont,
                         fontSize = 12.5.sp,
                         lineHeight = 19.sp,
-                        color = ContentInk
+                        color = skin.bodyInk
                     ),
-                    defaultVisible = clozeDefaultVisible
+                    defaultVisible = clozeDefaultVisible,
+                    annotationTargetId = card.id,
+                    annotationAnchor = parentBlock?.id ?: "parent"
                 )
             }
         }
 
         Spacer(Modifier.height(14.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.dp)
+                .inkBlockAnchor("struct:header")
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -291,6 +327,7 @@ private fun StructureView(
                     concept = child,
                     edge = edge,
                     grandchildren = grandchildren,
+                    cardId = card.id,
                     bookId = card.bookId,
                     defaultCollapsed = layersDefaultCollapsed,
                     clozeBlocks = clozeBlocks,
@@ -300,9 +337,21 @@ private fun StructureView(
                 )
             }
             Spacer(Modifier.height(2.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.dp)
+                    .inkBlockAnchor("struct:end")
+            )
         }
 
         Spacer(Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.dp)
+                .inkBlockAnchor("struct:footer")
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -313,16 +362,16 @@ private fun StructureView(
                 style = TextStyle(
                     fontFamily = AppFont,
                     fontSize = 10.5.sp,
-                    color = Muted
+                    color = skin.muted
                 )
             )
             BasicText(
-                text = (index + 1).toString().padStart(2, '0'),
+                text = if (skin.holo) "DROP / ${(index + 1).toString().padStart(2, '0')}" else (index + 1).toString().padStart(2, '0'),
                 style = TextStyle(
-                    fontFamily = AppFont,
+                    fontFamily = if (skin.holo) androidx.compose.ui.text.font.FontFamily.Monospace else AppFont,
                     fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color(0xFF9AA4B5)
+                    fontWeight = if (skin.holo) FontWeight.Bold else FontWeight.Medium,
+                    color = if (!skin.holo) Color(0xFF9AA4B5) else skin.accentDeep
                 )
             )
         }
@@ -335,6 +384,7 @@ private fun LayerRow(
     concept: Concept,
     edge: RelationEdge,
     grandchildren: List<Pair<RelationEdge, Concept>>,
+    cardId: String,
     bookId: String,
     defaultCollapsed: Boolean = true,
     clozeBlocks: List<ClozeBlock> = emptyList(),
@@ -358,16 +408,18 @@ private fun LayerRow(
     val enterInteraction = remember { MutableInteractionSource() }
     val haptics = rememberHaptics()
     val accent = LocalCardAccent.current
+    val skin = LocalCardSkin.current
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(if (expanded && canExpand) accent.soft else accent.rowBg)
-            .border(
-                1.dp,
-                if (expanded && canExpand) accent.softBorder else accent.softBorder.copy(alpha = 0.55f),
-                shape
+            .inkBlockAnchor("struct:row:${concept.id}")
+            .skinInnerBlock(
+                skin = skin,
+                shape = shape,
+                classicBg = if (expanded && canExpand) accent.soft else accent.rowBg,
+                classicBorder = if (expanded && canExpand) accent.softBorder else accent.softBorder.copy(alpha = 0.55f),
+                expanded = expanded && canExpand
             )
     ) {
         Column(
@@ -401,10 +453,20 @@ private fun LayerRow(
                         modifier = Modifier
                             .size(26.dp)
                             .clip(RoundedCornerShape(9.dp))
-                            .background(if (expanded && canExpand) accent.deep else Color.White)
+                            .background(
+                                when {
+                                    expanded && canExpand -> if (skin.holo) skin.badgeBg else accent.deep
+                                    skin.holo -> Color.White.copy(alpha = 0.82f)
+                                    else -> Color.White
+                                }
+                            )
                             .border(
-                                1.dp,
-                                if (expanded && canExpand) accent.deep else accent.softBorder,
+                                if (skin.holo) 1.5.dp else 1.dp,
+                                when {
+                                    skin.holo -> skin.borderColor
+                                    expanded && canExpand -> accent.deep
+                                    else -> accent.softBorder
+                                },
                                 RoundedCornerShape(9.dp)
                             ),
                         contentAlignment = Alignment.Center
@@ -415,21 +477,29 @@ private fun LayerRow(
                                 fontFamily = AppFont,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (expanded && canExpand) Color.White else Ink2
+                                color = when {
+                                    expanded && canExpand -> if (skin.holo) skin.badgeInk else Color.White
+                                    skin.holo -> skin.ink
+                                    else -> Ink2
+                                }
                             )
                         )
                     }
                     Spacer(Modifier.width(9.dp))
-                    BasicText(
-                        text = concept.name,
+                    ClozeText(
+                        block = null,
+                        fallbackText = concept.name,
                         modifier = Modifier.weight(1f),
                         style = TextStyle(
                             fontFamily = AppFont,
                             fontSize = 14.5.sp,
                             lineHeight = 20.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Ink
-                        )
+                            color = skin.ink
+                        ),
+                        defaultVisible = true,
+                        annotationTargetId = cardId,
+                        annotationAnchor = "layer_name:${concept.id}"
                     )
                     if (canExpand) {
                         Spacer(Modifier.width(4.dp))
@@ -439,7 +509,7 @@ private fun LayerRow(
                             style = TextStyle(
                                 fontFamily = AppFont,
                                 fontSize = 13.sp,
-                                color = Muted
+                                color = skin.muted
                             )
                         )
                     }
@@ -447,9 +517,14 @@ private fun LayerRow(
                 Spacer(Modifier.width(8.dp))
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(Color.White)
-                        .border(1.dp, accent.softBorder, RoundedCornerShape(9.dp))
+                        .skinInnerBlock(
+                            skin = skin,
+                            shape = RoundedCornerShape(9.dp),
+                            classicBg = Color.White,
+                            classicBorder = accent.softBorder,
+                            shadowDp = 1.5f,
+                            borderDp = 1.2f
+                        )
                         .clickable(
                             interactionSource = enterInteraction,
                             indication = null,
@@ -487,9 +562,11 @@ private fun LayerRow(
                                 fontFamily = AppFont,
                                 fontSize = 12.sp,
                                 lineHeight = 17.sp,
-                                color = ContentInk
+                                color = skin.bodyInk
                             ),
-                            defaultVisible = clozeDefaultVisible
+                            defaultVisible = clozeDefaultVisible,
+                            annotationTargetId = cardId,
+                            annotationAnchor = layerCloze?.id ?: "child:${concept.id}"
                         )
                     }
                     if (concept.page.isNotBlank()) {
@@ -520,8 +597,8 @@ private fun LayerRow(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(1.dp)
-                        .background(accent.softBorder)
+                        .height(if (skin.holo) 1.5.dp else 1.dp)
+                        .background(if (skin.holo) skin.borderColor.copy(alpha = 0.35f) else accent.softBorder)
                 )
                 Spacer(Modifier.height(9.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -541,9 +618,14 @@ private fun LayerRow(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color.White)
-                                .border(1.dp, accent.softBorder, RoundedCornerShape(10.dp))
+                                .skinInnerBlock(
+                                    skin = skin,
+                                    shape = RoundedCornerShape(10.dp),
+                                    classicBg = Color.White,
+                                    classicBorder = accent.softBorder,
+                                    shadowDp = 1.5f,
+                                    borderDp = 1.2f
+                                )
                         ) {
                             Row(
                                 modifier = Modifier
@@ -564,16 +646,20 @@ private fun LayerRow(
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                BasicText(
-                                    text = grand.name,
+                                ClozeText(
+                                    block = null,
+                                    fallbackText = grand.name,
                                     modifier = Modifier.weight(1f),
                                     style = TextStyle(
                                         fontFamily = AppFont,
                                         fontSize = 12.sp,
                                         lineHeight = 17.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = Ink
-                                    )
+                                        color = skin.ink
+                                    ),
+                                    defaultVisible = true,
+                                    annotationTargetId = cardId,
+                                    annotationAnchor = "grand_name:${grand.id}"
                                 )
                                 if (hasGrandDetails) {
                                     Spacer(Modifier.width(4.dp))
@@ -583,7 +669,7 @@ private fun LayerRow(
                                         style = TextStyle(
                                             fontFamily = AppFont,
                                             fontSize = 12.sp,
-                                            color = Muted
+                                            color = skin.muted
                                         )
                                     )
                                 }
@@ -604,9 +690,11 @@ private fun LayerRow(
                                                 fontFamily = AppFont,
                                                 fontSize = 11.sp,
                                                 lineHeight = 16.sp,
-                                                color = ContentInk
+                                                color = skin.bodyInk
                                             ),
-                                            defaultVisible = clozeDefaultVisible
+                                            defaultVisible = clozeDefaultVisible,
+                                            annotationTargetId = cardId,
+                                            annotationAnchor = grandCloze?.id ?: "grand:${grand.id}"
                                         )
                                     }
                                     if (grand.page.isNotBlank()) {
@@ -638,12 +726,18 @@ private fun FontStepButton(
 ) {
     val haptics = rememberHaptics()
     val accent = LocalCardAccent.current
+    val skin = LocalCardSkin.current
     Box(
         modifier = Modifier
             .size(width = 38.dp, height = 30.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(Color.White)
-            .border(1.dp, Line, RoundedCornerShape(9.dp))
+            .skinInnerBlock(
+                skin = skin,
+                shape = RoundedCornerShape(9.dp),
+                classicBg = Color.White,
+                classicBorder = Line,
+                shadowDp = 1.5f,
+                borderDp = 1.2f
+            )
             .clickable(
                 enabled = enabled,
                 interactionSource = remember { MutableInteractionSource() },
@@ -711,6 +805,8 @@ private fun LayerDetailView(
     val padTop = if (compact) 19.dp else 24.dp
     val padBottom = if (compact) 14.dp else 18.dp
     val scroll = rememberScrollState()
+    val inkAnchor = LocalCardInkAnchor.current
+    LaunchedEffect(scroll.value) { inkAnchor?.scrollY = scroll.value }
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("layer_detail_prefs", Context.MODE_PRIVATE) }
     // 字号缩放按「卡片 + 层级概念」单独记忆，仅作用于该层级详情页
@@ -728,6 +824,7 @@ private fun LayerDetailView(
     }
     val haptics = rememberHaptics()
     val accent = LocalCardAccent.current
+    val skin = LocalCardSkin.current
 
     Column(
         modifier = Modifier
@@ -742,9 +839,14 @@ private fun LayerDetailView(
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(accent.soft)
-                    .border(1.dp, accent.softBorder, RoundedCornerShape(9.dp))
+                    .skinInnerBlock(
+                        skin = skin,
+                        shape = RoundedCornerShape(9.dp),
+                        classicBg = accent.soft,
+                        classicBorder = accent.softBorder,
+                        shadowDp = 1.5f,
+                        borderDp = 1.2f
+                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -787,7 +889,7 @@ private fun LayerDetailView(
                 fontSize = if (compact) 22.sp else 24.sp,
                 lineHeight = if (compact) 29.sp else 32.sp,
                 fontWeight = FontWeight.Bold,
-                color = Ink
+                color = skin.ink
             )
         )
         val detailBlock = clozeBlocks.clozeByLabel("子项：", concept.name)
@@ -803,7 +905,7 @@ private fun LayerDetailView(
                     fontFamily = AppFont,
                     fontSize = (15.5f * fontScale).sp,
                     lineHeight = (24f * fontScale).sp,
-                    color = ContentInk
+                    color = skin.bodyInk
                 ),
                 defaultVisible = clozeDefaultVisible
             )
@@ -839,9 +941,14 @@ private fun LayerDetailView(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(accent.rowBg)
-                            .border(1.dp, accent.softBorder.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                            .inkBlockAnchor("detail:row:${item.id}")
+                            .skinInnerBlock(
+                                skin = skin,
+                                shape = RoundedCornerShape(12.dp),
+                                classicBg = accent.rowBg,
+                                classicBorder = accent.softBorder.copy(alpha = 0.6f),
+                                expanded = childExpanded
+                            )
                     ) {
                         Row(
                             modifier = Modifier
@@ -878,7 +985,7 @@ private fun LayerDetailView(
                                     fontSize = (14.5f * fontScale).sp,
                                     lineHeight = (21f * fontScale).sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Ink
+                                    color = skin.ink
                                 )
                             )
                             if (hasChildDetails) {
@@ -889,7 +996,7 @@ private fun LayerDetailView(
                                     style = TextStyle(
                                         fontFamily = AppFont,
                                         fontSize = 12.sp,
-                                        color = Muted
+                                        color = skin.muted
                                     )
                                 )
                             }
@@ -910,7 +1017,7 @@ private fun LayerDetailView(
                                             fontFamily = AppFont,
                                             fontSize = (13.5f * fontScale).sp,
                                             lineHeight = (20f * fontScale).sp,
-                                            color = ContentInk
+                                            color = skin.bodyInk
                                         ),
                                         defaultVisible = clozeDefaultVisible
                                     )
@@ -933,5 +1040,11 @@ private fun LayerDetailView(
             }
         }
         Spacer(Modifier.height(16.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.dp)
+                .inkBlockAnchor("detail:end")
+        )
     }
 }

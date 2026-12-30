@@ -90,10 +90,19 @@ private val DefaultCardAccent = CardAccent(
 
 internal val LocalCardAccent = staticCompositionLocalOf { DefaultCardAccent }
 
-internal fun accentForPaperTint(tint: Color?): CardAccent = if (tint == null) {
-    DefaultCardAccent
-} else {
-    CardAccent(
+internal fun accentForPaperTint(
+    tint: Color?,
+    skin: CardSkin = CardSkin.Classic
+): CardAccent = when {
+    skin.holo -> CardAccent(
+        warm = false,
+        primary = skin.accent,
+        deep = skin.accentDeep,
+        soft = skin.accentSoft,
+        softBorder = skin.accentSoftBorder,
+        rowBg = skin.accentRowBg
+    )
+    tint != null -> CardAccent(
         warm = true,
         primary = Color(0xFFC94A43),
         deep = Color(0xFF9E3631),
@@ -101,6 +110,7 @@ internal fun accentForPaperTint(tint: Color?): CardAccent = if (tint == null) {
         softBorder = Color(0xFFF0CFC8),
         rowBg = Color(0xFFFFF8F6)
     )
+    else -> DefaultCardAccent
 }
 
 internal fun kindBadgeColors(kind: String): KindBadgeColors = when (kind) {
@@ -264,63 +274,47 @@ private fun CardFace(
         searchHighlightField == "背面" ||
         searchHighlightField == "解析"
     ) fieldFlash else 0f
-    val shape = RoundedCornerShape(28.dp)
+    val skin = LocalCardSkin.current
+    val shape = RoundedCornerShape(skin.radiusDp.dp)
     val number = (index + 1).toString().padStart(2, '0')
     val padH = if (compact) 19.dp else 24.dp
     val padTop = if (compact) 19.dp else 24.dp
     val padBottom = if (compact) 14.dp else 18.dp
-    val statusColor = if (mastered) Green else Muted
     val accent = LocalCardAccent.current
-    val badge = if (accent.warm) KindBadgeColors(accent.soft, accent.deep) else kindBadgeColors(card.kind)
-    val paperTop = paperTint ?: Color.White
-    val paperBottom = if (paperTint != null) {
-        lerp(paperTint, Color(0xFFD64545), 0.05f)
-    } else if (back) {
-        Color(0xFFFBFCFF)
-    } else {
-        Color(0xFFFCFDFF)
+    val inkColor = skin.ink
+    val mutedColor = skin.muted
+    val bodyColor = skin.bodyInk
+    val dividerColor = if (!skin.holo) LineSoft else skin.borderColor.copy(alpha = 0.35f)
+    val statusColor = if (mastered) Green else mutedColor
+    val badge = when {
+        accent.warm -> KindBadgeColors(accent.soft, accent.deep)
+        !skin.holo -> kindBadgeColors(card.kind)
+        else -> KindBadgeColors(skin.badgeBg, skin.badgeInk)
     }
-    val paperBorder = if (paperTint != null) Color(0xE6EFD3CD) else Color(0xE6DDE3EE)
-    val paperGlow = if (paperTint != null) Color(0x1AD64545) else Color(0x162F6BFF)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .shadow(
-                elevation = 12.dp,
+            .cardSkinSurface(
+                skin = skin,
                 shape = shape,
-                ambientColor = Color(0x440F172A),
-                spotColor = Color(0x440F172A)
+                paperTint = paperTint,
+                back = back,
+                softElevationDp = 12f,
+                classicGlow = true
             )
-            .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(paperTop, paperBottom)
-                )
-            )
-            .border(1.dp, paperBorder, shape)
-            .drawWithCache {
-                val centerX = if (back) size.width * 0.12f else size.width * 0.88f
-                val brush = Brush.radialGradient(
-                    colors = listOf(paperGlow, Color.Transparent),
-                    center = Offset(centerX, -size.height * 0.06f),
-                    radius = size.width * 0.9f
-                )
-                onDrawBehind {
-                    drawRect(brush = brush)
-                }
-            }
     ) {
         BasicText(
-            text = number,
+            text = if (skin.holo) "DROP / $number" else number,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 13.dp, bottom = 26.dp),
+                .padding(end = 13.dp, bottom = if (skin.holo) 4.dp else 26.dp),
             style = TextStyle(
-                fontSize = if (compact) 76.sp else 96.sp,
+                fontFamily = if (skin.holo) androidx.compose.ui.text.font.FontFamily.Monospace else AppFont,
+                fontSize = if (skin.holo) 10.5.sp else if (compact) 76.sp else 96.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = Color(0x090F1729),
-                letterSpacing = (-3).sp
+                color = if (skin.holo) skin.accentDeep.copy(alpha = 0.72f) else skin.numberColor,
+                letterSpacing = if (skin.holo) 1.1.sp else (-3).sp
             )
         )
 
@@ -356,6 +350,10 @@ private fun CardFace(
                             )
                         )
                     }
+                    val cardTags = remember(card.tagsJson) { card.tags() }
+                    if (cardTags.isNotEmpty()) {
+                        CardMetaBadge(tags = cardTags)
+                    }
                     if (onOpenMindMap != null) {
                         MindMapChip(onClick = onOpenMindMap)
                     }
@@ -368,7 +366,7 @@ private fun CardFace(
                         style = TextStyle(
                             fontFamily = AppFont,
                             fontSize = 12.sp,
-                            color = Muted
+                            color = mutedColor
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -412,12 +410,12 @@ private fun CardFace(
                     fontSize = if (compact) 20.5.sp else 24.5.sp,
                     lineHeight = if (compact) 28.sp else 34.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Ink,
+                    color = inkColor,
                     letterSpacing = 0.2.sp
                 )
             )
             Spacer(Modifier.height(if (compact) 11.dp else 14.dp))
-            Box(Modifier.fillMaxWidth().height(1.dp).background(LineSoft))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(dividerColor))
             Spacer(Modifier.height(if (compact) 10.dp else 13.dp))
 
             if (back) {
@@ -452,11 +450,15 @@ private fun CardFace(
                 block = clozeBlocks.clozeById(if (back) "analysis" else "content"),
                 defaultVisible = clozeDefaultVisible,
                 highlightFlash = bodyFlash,
-                modifier = Modifier.fillMaxWidth().weight(1f)
+                bodyColor = bodyColor,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                cardId = card.id,
+                annotationAnchor = clozeBlocks.clozeById(if (back) "analysis" else "content")?.id
+                    ?: if (back) "analysis" else "content"
             )
 
             Spacer(Modifier.height(if (compact) 8.dp else 10.dp))
-            Box(Modifier.fillMaxWidth().height(1.dp).background(LineSoft))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(dividerColor))
             Spacer(Modifier.height(if (compact) 9.dp else 11.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -464,17 +466,17 @@ private fun CardFace(
             ) {
                 BookIcon(
                     modifier = Modifier.size(12.dp),
-                    color = Color(0xFF9AA4B5),
+                    color = if (!skin.holo) Color(0xFF9AA4B5) else mutedColor,
                     strokeWidth = 1.8f
                 )
                 BasicText(
                     text = if (back) card.source else "出处 · ${card.page}",
                     modifier = Modifier.weight(1f),
                     style = TextStyle(
-                        fontFamily = AppFont,
+                        fontFamily = if (skin.holo) androidx.compose.ui.text.font.FontFamily.Monospace else AppFont,
                         fontSize = 11.5.sp,
                         letterSpacing = 0.2.sp,
-                        color = if (back) Muted else Ink2
+                        color = if (back) mutedColor else if (!skin.holo) Ink2 else bodyColor
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -490,6 +492,47 @@ private fun CardFace(
     }
 }
 
+/** 卡片来源标签（如「课件」），多个标签合并在同一个圆角标签内。 */
+@Composable
+internal fun CardMetaBadge(tags: List<String>) {
+    val skin = LocalCardSkin.current
+    val accent = LocalCardAccent.current
+    val bg = if (!skin.holo || accent.warm) Color(0xFFE4F6F2) else skin.tagBg
+    val fg = if (!skin.holo || accent.warm) Color(0xFF0E7C70) else skin.tagInk
+    Box(
+        modifier = Modifier
+            .height(22.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(bg)
+            .then(
+                if (skin.holo) {
+                    Modifier.border(1.5.dp, skin.borderColor, RoundedCornerShape(6.dp))
+                } else {
+                    Modifier
+                }
+            )
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            for (tag in tags) {
+                BasicText(
+                    text = tag,
+                    style = TextStyle(
+                        fontFamily = AppFont,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = fg
+                    )
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun AutoFitContent(
     text: String,
@@ -497,7 +540,10 @@ private fun AutoFitContent(
     block: ClozeBlock? = null,
     defaultVisible: Boolean = false,
     highlightFlash: Float = 0f,
-    modifier: Modifier = Modifier
+    bodyColor: Color = ContentInk,
+    modifier: Modifier = Modifier,
+    cardId: String? = null,
+    annotationAnchor: String? = null
 ) {
     val displayText = block?.text?.takeIf { it.isNotEmpty() } ?: text
     val length = displayText.trim().length
@@ -515,7 +561,7 @@ private fun AutoFitContent(
             fontSize = base.sp,
             lineHeight = (base * 1.72f).sp,
             letterSpacing = 0.1.sp,
-            color = ContentInk,
+            color = bodyColor,
             textAlign = TextAlign.Justify,
             fontWeight = FontWeight.Normal
         ),
@@ -528,7 +574,10 @@ private fun AutoFitContent(
         } else {
             modifier
         },
-        autoFit = true
+        autoFit = true,
+        annotationTargetId = cardId,
+        annotationAnchor = annotationAnchor,
+        tapToFallback = true
     )
 }
 

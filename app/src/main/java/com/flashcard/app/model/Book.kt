@@ -26,33 +26,55 @@ data class Book(
 
 object BooksRepository {
     fun load(context: Context): List<Book> {
-        val text = context.assets
-            .open("books.json")
-            .bufferedReader(Charsets.UTF_8)
-            .use { it.readText() }
-        val array = JSONObject(text).getJSONArray("books")
-        return List(array.length()) { index ->
-            val obj = array.getJSONObject(index)
-            Book(
-                id = obj.optString("id"),
-                title = obj.optString("title"),
-                subtitle = obj.optString("subtitle"),
-                author = obj.optString("author"),
-                asset = obj.optString("asset"),
-                pages = obj.optInt("pages"),
-                pageOffset = obj.optInt("pageOffset"),
-                coverStart = obj.optString("coverStart", "#B5523F"),
-                coverEnd = obj.optString("coverEnd", "#7C2D22"),
-                coverText = obj.optString("coverText", "#FFF0D8"),
-                format = obj.optString("format", "MD")
+        // shelf.json 属于 App，仅决定书架排序偏好；实际有哪些书由内容包 manifest 决定。
+        // 新增教材自动追加到书架，删除教材自动从书架消失。
+        val shelfText = context.assets.open("shelf.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val shelfArray = JSONObject(shelfText).getJSONArray("books")
+        val shelfOrder = buildList {
+            for (i in 0 until shelfArray.length()) {
+                val id = shelfArray.optString(i).trim()
+                if (id.isNotEmpty()) add(id)
+            }
+        }
+        val store = com.flashcard.app.core.content.ContentStore.get(context)
+        store.ensureSeeded()
+        val available = store.localManifest()?.books?.keys ?: emptySet()
+        val orderedIds = mutableListOf<String>()
+        for (id in shelfOrder) {
+            if (id in available && id !in orderedIds) orderedIds.add(id)
+        }
+        for (id in available.filter { it !in shelfOrder }.sorted()) {
+            orderedIds.add(id)
+        }
+        val books = mutableListOf<Book>()
+        for (id in orderedIds) {
+            val metaRaw = store.readTextOrNull("books/$id/meta.json") ?: continue
+            val meta = JSONObject(metaRaw)
+            val cover = store.readTextOrNull("books/$id/cover.json")
+                ?.let { runCatching { JSONObject(it) }.getOrNull() }
+            books.add(
+                Book(
+                    id = meta.optString("id", id),
+                    title = meta.optString("title"),
+                    subtitle = meta.optString("subtitle"),
+                    author = meta.optString("author"),
+                    asset = "books/$id/book.md",
+                    pages = meta.optInt("pages"),
+                    pageOffset = meta.optInt("pageOffset"),
+                    coverStart = cover?.optString("start", "#B5523F") ?: "#B5523F",
+                    coverEnd = cover?.optString("end", "#7C2D22") ?: "#7C2D22",
+                    coverText = cover?.optString("text", "#FFF0D8") ?: "#FFF0D8",
+                    format = meta.optString("format", "MD")
+                )
             )
         }
+        return books
     }
 
     private val parsedCache = java.util.concurrent.ConcurrentHashMap<String, ParsedBook>()
 
     fun readMarkdown(context: Context, book: Book): String =
-        context.assets.open(book.asset).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        com.flashcard.app.core.content.ContentStore.get(context).readText(book.asset)
 
     fun peekParsed(bookId: String): ParsedBook? = parsedCache[bookId]
 

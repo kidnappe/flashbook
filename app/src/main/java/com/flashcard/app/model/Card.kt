@@ -101,9 +101,22 @@ data class Card(
     val bookId: String = "",
     val deckId: String = "",
     val linksJson: String = "[]",
-    val clozeJson: String = "[]"
+    val clozeJson: String = "[]",
+    val importance: String = "",
+    val tagsJson: String = "[]"
 ) {
     fun clozeBlocks(): List<ClozeBlock> = parseClozeBlocks(clozeJson)
+    fun tags(): List<String> = parseCardTags(tagsJson)
+}
+
+fun parseCardTags(json: String): List<String> {
+    return try {
+        val array = JSONArray(json)
+        List(array.length()) { index -> array.optString(index, "").trim() }
+            .filter { it.isNotEmpty() }
+    } catch (_: Exception) {
+        emptyList()
+    }
 }
 
 object CardsRepository {
