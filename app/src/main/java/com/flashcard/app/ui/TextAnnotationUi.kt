@@ -779,6 +779,8 @@ internal suspend fun PointerInputScope.detectTextMarkSelection(
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         if (down.type != PointerType.Touch) return@awaitEachGesture
+        // 按下已被更高优先级手势（如批注蓝点点击）消费，不再参与选字/点击
+        if (down.isConsumed) return@awaitEachGesture
         val ctrl = controller ?: return@awaitEachGesture
         val current = ctrl.selection
         if (current != null && current.owner != owner) {

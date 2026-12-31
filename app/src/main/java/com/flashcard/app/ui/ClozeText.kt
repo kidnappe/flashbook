@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -256,41 +257,23 @@ fun ClozeText(
     val selectable = controller != null && annotationTargetId != null && annotationAnchor != null && !penMode
     val hasNotes = records.any { it.kind == AnnotationKind.NOTE }
     val fallbackTapEnabled = clozes.isEmpty() && tapToFallback && fallbackTap != null
-    val findNoteHit: (Offset) -> Pair<AnnotationRecord, String>? = { tapPos ->
-        if (!hasNotes) {
-            null
-        } else {
-            val layout = layoutRef[0]
-            if (layout == null) {
-                null
-            } else {
-                val hitRadius = with(density) { 16.dp.toPx() }
-                val hitNote = displayMarks.asReversed().firstOrNull { mark ->
-                    if (mark.kind != AnnotationKind.NOTE) return@firstOrNull false
-                    val center = noteDotCenter(layout, mark, density.density) ?: return@firstOrNull false
-                    (center - tapPos).getDistance() <= hitRadius
-                }
-                val rec = hitNote?.let { mark -> records.firstOrNull { it.id == mark.recordId } }
-                rec?.let {
-                    val s = it.startOffset.coerceIn(0, text.length)
-                    val e = it.endOffset.coerceIn(s, text.length)
-                    it to text.substring(s, e)
-                }
-            }
+    // 标注会在编辑后实时变化，手势协程需读取最新快照，不能用启动时的闭包值
+    val latestHasNotes by rememberUpdatedState(hasNotes)
+    val latestRecords by rememberUpdatedState(records)
+    val latestDisplayMarks by rememberUpdatedState(displayMarks)
+    fun findNoteHit(tapPos: Offset): Pair<AnnotationRecord, String>? {
+        if (!latestHasNotes) return null
+        val layout = layoutRef[0] ?: return null
+        val hitRadius = with(density) { 16.dp.toPx() }
+        val hitNote = latestDisplayMarks.asReversed().firstOrNull { mark ->
+            if (mark.kind != AnnotationKind.NOTE) return@firstOrNull false
+            val center = noteDotCenter(layout, mark, density.density) ?: return@firstOrNull false
+            (center - tapPos).getDistance() <= hitRadius
         }
-    }
-    val onTextTapDown: ((Offset) -> Boolean)? = if (hasNotes) {
-        { tapPos ->
-            val hit = findNoteHit(tapPos)
-            if (hit != null && controller != null) {
-                controller.openNote(hit.first, hit.second)
-                true
-            } else {
-                false
-            }
-        }
-    } else {
-        null
+        val rec = hitNote?.let { mark -> latestRecords.firstOrNull { it.id == mark.recordId } } ?: return null
+        val s = rec.startOffset.coerceIn(0, text.length)
+        val e = rec.endOffset.coerceIn(s, text.length)
+        return rec to text.substring(s, e)
     }
     val onTextTap: ((Offset) -> Unit)? = if (hasNotes || fallbackTapEnabled) {
         {
@@ -302,6 +285,28 @@ fun ClozeText(
         }
     } else {
         null
+    }
+    // 蓝点点击：在 Initial 阶段抢先识别并消费整次手势，阻止外层翻牌/切卡点击层响应
+    val noteTapModifier = if (selectable) {
+        Modifier.pointerInput(annotationTargetId, annotationAnchor) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                if (down.type != PointerType.Touch) return@awaitEachGesture
+                val ctrl = controller ?: return@awaitEachGesture
+                val hit = findNoteHit(down.position) ?: return@awaitEachGesture
+                down.consume()
+                ctrl.openNote(hit.first, hit.second)
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    change.consume()
+                    if (!change.pressed) break
+                }
+                return@awaitEachGesture
+            }
+        }
+    } else {
+        Modifier
     }
     val selectionModifier = if (selectable) {
         Modifier.pointerInput(annotationTargetId, annotationAnchor, built) {
@@ -339,8 +344,7 @@ fun ClozeText(
                 },
                 onUpdate = { s, e -> controller?.update(s, e) },
                 haptic = { haptic.confirm() },
-                onTap = onTextTap,
-                onTapDown = onTextTapDown
+                onTap = onTextTap
             )
         }
     } else {
@@ -350,6 +354,7 @@ fun ClozeText(
     BasicText(
         text = built.annotated,
         modifier = modifier
+            .then(noteTapModifier)
             .then(clozeTapModifier)
             .then(selectionModifier)
             .textMarkOverlay(
