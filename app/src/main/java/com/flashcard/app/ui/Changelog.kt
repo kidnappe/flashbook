@@ -15,6 +15,41 @@ data class ChangelogRelease(
 /** 应用更新日志，按版本倒序排列，展示在设置页“关于 → 更新日志” */
 val AppChangelog: List<ChangelogRelease> = listOf(
     ChangelogRelease(
+        version = "2.2",
+        date = "2026-12-31",
+        title = "使用说明、考试拖拽排序与批注弹窗",
+        sections = listOf(
+            ChangelogSection(
+                "使用说明",
+                listOf(
+                    "设置 → 关于新增「使用说明」，内置 15 页竖屏图文教程，覆盖书架、卡片手势、教材与 PDF 阅读、收藏回廊、知识脑图、习题页、考试安排、文本批注与各功能开关",
+                    "空内容包版本将《使用说明》PDF 直接放在书架上，打开即看图文教程"
+                )
+            ),
+            ChangelogSection(
+                "考试安排",
+                listOf(
+                    "每个条目左侧新增 ≡ 拖拽手柄，按住即震动并浮起，提示可以开始拖拽",
+                    "上下拖动时条目跟手，越过相邻条目自动换位并立即保存；列表默认按考试时间由近到远排列"
+                )
+            ),
+            ChangelogSection(
+                "文本批注",
+                listOf(
+                    "点击有批注的文字区域或蓝点即可弹出批注卡片，其余区域照常翻面",
+                    "批注查看与编辑弹窗改为统一的白色圆角卡片风格，引文块与分隔线更清晰"
+                )
+            ),
+            ChangelogSection(
+                "修复",
+                listOf(
+                    "修复考试安排拖拽排序不生效或排序丢失的问题",
+                    "修复点击文本批注区域误触发卡片翻面的问题"
+                )
+            )
+        )
+    ),
+    ChangelogRelease(
         version = "2.1",
         date = "2026-12-31",
         title = "文本批注与体验修复",

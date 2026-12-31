@@ -6,7 +6,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val appVersionName = "2.1"
+val appVersionName = "2.2"
+val emptyContent = (project.findProperty("emptyContent") as String?)?.toBoolean() == true
 
 android {
     namespace = "com.flashcard.app"
@@ -16,7 +17,7 @@ android {
         applicationId = "com.flashcard.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 14
+        versionCode = 15
         versionName = appVersionName
     }
 
@@ -47,8 +48,9 @@ android {
 
 androidComponents {
     onVariants { variant ->
-        val suffix = if (variant.buildType == "release") "" else "-${variant.buildType}"
-        val name = "flashbook-$appVersionName$suffix.apk"
+        val typeSuffix = if (variant.buildType == "release") "" else "-${variant.buildType}"
+        val contentSuffix = if (emptyContent) "-empty" else ""
+        val name = "flashbook-$appVersionName$typeSuffix$contentSuffix.apk"
         variant.outputs.forEach { output ->
             (output as? VariantOutputImpl)?.outputFileName?.set(name)
         }

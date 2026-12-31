@@ -3,6 +3,7 @@ package com.flashcard.app.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -15,8 +16,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
@@ -32,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -1118,23 +1122,27 @@ private fun NoteActionText(
     background: Color = Color.Transparent,
     onClick: () -> Unit
 ) {
+    val haptics = rememberHaptics()
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(background)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onClick
+                onClick = {
+                    haptics.tap()
+                    onClick()
+                }
             )
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 13.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center
     ) {
         BasicText(
             text = label,
             style = TextStyle(
                 fontFamily = AppFont,
-                fontSize = 13.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.Medium,
                 color = color
             )
@@ -1142,12 +1150,39 @@ private fun NoteActionText(
     }
 }
 
-/** 文本批注输入/编辑弹窗 */
+/** 批注引用的原文摘录：与卡片标注一致的浅蓝底块 */
+@Composable
+private fun NoteQuoteBlock(quote: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(BlueSoft.copy(alpha = 0.65f))
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+    ) {
+        BasicText(
+            text = quote,
+            style = TextStyle(
+                fontFamily = AppFont,
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = Ink2
+            ),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** 文本批注输入/编辑弹窗：与设置、考试安排弹窗一致的白色圆角卡片 */
 @Composable
 fun TextNoteEditorDialog(controller: TextMarkController) {
     val editor = controller.noteEditor ?: return
     var text by remember(editor) { mutableStateOf(editor.initialText) }
     val focus = remember { FocusRequester() }
+    val haptics = rememberHaptics()
+    val canSave = text.isNotBlank()
+    val shape = RoundedCornerShape(24.dp)
     LaunchedEffect(editor) {
         runCatching { focus.requestFocus() }
     }
@@ -1155,40 +1190,28 @@ fun TextNoteEditorDialog(controller: TextMarkController) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color(0xFFFDFCF8))
-                .padding(18.dp)
+                .widthIn(max = 520.dp)
+                .clip(shape)
+                .background(Color.White)
+                .padding(horizontal = 18.dp, vertical = 16.dp)
         ) {
             BasicText(
                 text = "文本批注",
-                style = TextStyle(
-                    fontFamily = AppFont,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF1F2937)
-                )
+                style = TextHeading
             )
             if (!editor.quote.isNullOrBlank()) {
-                Spacer(Modifier.height(6.dp))
-                BasicText(
-                    text = editor.quote,
-                    style = TextStyle(
-                        fontFamily = AppFont,
-                        fontSize = 12.5.sp,
-                        color = Color(0xFF6B7385)
-                    ),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Spacer(Modifier.height(10.dp))
+                NoteQuoteBlock(quote = editor.quote)
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFFF1F3F8))
-                    .padding(horizontal = 11.dp, vertical = 10.dp)
+                    .heightIn(min = 96.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFFF5F7FB))
+                    .border(1.dp, Line, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 if (text.isEmpty()) {
                     BasicText(
@@ -1196,7 +1219,7 @@ fun TextNoteEditorDialog(controller: TextMarkController) {
                         style = TextStyle(
                             fontFamily = AppFont,
                             fontSize = 14.sp,
-                            color = Color(0xFF9AA2B2)
+                            color = Muted
                         )
                     )
                 }
@@ -1209,52 +1232,72 @@ fun TextNoteEditorDialog(controller: TextMarkController) {
                     textStyle = TextStyle(
                         fontFamily = AppFont,
                         fontSize = 14.sp,
-                        color = Color(0xFF1F2937)
+                        lineHeight = 21.sp,
+                        color = Ink
                     ),
-                    cursorBrush = SolidColor(Color(0xFF2F6BFF)),
-                    maxLines = 4
+                    cursorBrush = SolidColor(Blue),
+                    maxLines = 5
                 )
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 if (editor.existingId != null) {
                     NoteActionText(
                         label = "删除",
-                        color = Color(0xFFD14343)
+                        color = Red
                     ) { controller.deleteNote(editor.existingId) }
-                    Spacer(Modifier.width(4.dp))
                 }
+                Spacer(Modifier.weight(1f))
                 NoteActionText(
                     label = "取消",
-                    color = Color(0xFF6B7385)
+                    color = Ink2
                 ) { controller.dismissNoteEditor() }
-                Spacer(Modifier.width(4.dp))
-                NoteActionText(
-                    label = "保存",
-                    color = Color.White,
-                    background = Color(0xFF2F6BFF)
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (canSave) Blue else Color(0xFFD5DBE6))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            enabled = canSave,
+                            onClick = {
+                                if (controller.saveNote(text)) haptics.confirm()
+                            }
+                        )
+                        .padding(horizontal = 20.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    if (controller.saveNote(text)) Unit
+                    BasicText(
+                        text = "保存",
+                        style = TextStyle(
+                            fontFamily = AppFont,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    )
                 }
             }
         }
     }
 }
 
-/** 点击蓝点后显示的文本批注气泡 */
+/** 点击批注区域后显示的文本批注卡片：白色圆角卡片，与全局风格一致 */
 @Composable
 fun TextNotePopup(controller: TextMarkController) {
     val active = controller.activeNote ?: return
-    val interaction = remember { MutableInteractionSource() }
+    val quote = active.quote.trim()
+    val shape = RoundedCornerShape(20.dp)
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(Color(0x260B1220))
             .clickable(
-                interactionSource = interaction,
+                interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = { controller.closeActiveNote() }
             ),
@@ -1262,59 +1305,62 @@ fun TextNotePopup(controller: TextMarkController) {
     ) {
         Column(
             modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 84.dp)
+                .widthIn(max = 520.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 72.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xF21F2937))
+                .shadow(12.dp, shape)
+                .clip(shape)
+                .background(Color.White)
+                .border(1.dp, Line, shape)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {}
                 )
-                .padding(horizontal = 15.dp, vertical = 12.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
-            val quote = active.quote.trim()
             if (quote.isNotEmpty()) {
-                BasicText(
-                    text = quote,
-                    style = TextStyle(
-                        fontFamily = AppFont,
-                        fontSize = 12.5.sp,
-                        color = Color(0xFFAEB7C9)
-                    ),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(5.dp))
+                NoteQuoteBlock(quote = quote)
+                Spacer(Modifier.height(10.dp))
             }
             BasicText(
                 text = active.record.payload,
                 style = TextStyle(
                     fontFamily = AppFont,
                     fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Ink
                 )
+            )
+            Spacer(Modifier.height(12.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(LineSoft)
             )
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 NoteActionText(
                     label = "删除",
-                    color = Color(0xFFFF8A80)
+                    color = Red
                 ) { controller.deleteNote(active.record.id) }
-                NoteActionText(
-                    label = "修改",
-                    color = Color(0xFF8AB4FF)
-                ) { controller.editActiveNote() }
+                Spacer(Modifier.weight(1f))
                 NoteActionText(
                     label = "关闭",
-                    color = Color(0xFFB9C2D2)
+                    color = Ink2
                 ) { controller.closeActiveNote() }
+                Spacer(Modifier.width(6.dp))
+                NoteActionText(
+                    label = "修改",
+                    color = Color.White,
+                    background = Blue
+                ) { controller.editActiveNote() }
             }
         }
     }

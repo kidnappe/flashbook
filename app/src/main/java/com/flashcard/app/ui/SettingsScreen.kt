@@ -78,7 +78,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-private enum class SettingsSubPage { MODE, SKIN, RECYCLE, ABOUT }
+private enum class SettingsSubPage { MODE, SKIN, RECYCLE, ABOUT, GUIDE }
 
 @Composable
 fun SettingsScreen(
@@ -351,6 +351,11 @@ fun SettingsScreen(
 
                     SectionLabel("关于")
                     GroupCard {
+                        SettingsRow(
+                            title = "使用说明",
+                            onClick = { subStack = subStack + SettingsSubPage.GUIDE }
+                        )
+                        RowDivider()
                         SettingsRow(
                             title = "关于纸牌书",
                             value = "v$versionName",
@@ -831,6 +836,13 @@ fun SettingsScreen(
                 }
             }
 
+            AnimatedVisibility(
+                visible = currentSubPage == SettingsSubPage.GUIDE,
+                enter = pageEnterFromRight(),
+                exit = pageExitToRight()
+            ) {
+                UsageGuideScreen(onBack = { goBack() })
+            }
         }
     }
 }

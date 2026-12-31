@@ -2,9 +2,12 @@ package com.flashcard.app.ui
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,14 +32,24 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -46,13 +59,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import com.flashcard.app.R
 import com.flashcard.app.model.ExamEntry
 import com.flashcard.app.model.defaultExamEndTime
 import com.flashcard.app.model.formatExamDate
-import java.time.Duration
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.LocalTime
 import java.util.UUID
 
@@ -72,16 +84,12 @@ fun ExamScheduleEditorDialog(
     var draftEndTime by remember { mutableStateOf("11:00") }
     var draftNote by remember { mutableStateOf("") }
 
-    val sorted = remember(entries) {
-        val now = LocalDateTime.now()
-        entries.sortedWith(
-            compareBy<ExamEntry> { entry ->
-                val date = entry.localDate() ?: return@compareBy Long.MAX_VALUE
-                val minutes = Duration.between(now, date.atTime(entry.localTime())).toMinutes()
-                if (minutes < 0) -minutes else minutes
-            }.thenBy { it.date }.thenBy { it.time }
-        )
-    }
+    // 列表顺序即持久化顺序：默认由近到远（见 ExamScheduleStore.load），拖拽后按用户排序保存
+    val latestEntries by rememberUpdatedState(entries)
+    val latestOnChange by rememberUpdatedState(onChange)
+    val itemHeights = remember { mutableStateMapOf<String, Int>() }
+    var draggingId by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
 
     fun openCreate() {
         editingId = null
@@ -106,6 +114,58 @@ fun ExamScheduleEditorDialog(
     fun closeForm() {
         formOpen = false
         editingId = null
+    }
+
+    fun dragHandleModifier(id: String): Modifier = Modifier.pointerInput(id) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            // 按住手柄即进入可拖拽状态：立刻震动并浮起，提示现在可以开始拖动
+            down.consume()
+            haptics.confirm()
+            draggingId = id
+            dragOffsetY = 0f
+            try {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) {
+                        change.consume()
+                        break
+                    }
+                    val delta = change.positionChange()
+                    change.consume()
+                    val list = latestEntries
+                    val from = list.indexOfFirst { it.id == id }
+                    if (from < 0) continue
+                    dragOffsetY += delta.y
+                    val ownH = (itemHeights[id] ?: 1).toFloat()
+                    if (dragOffsetY > 0f && from < list.size - 1) {
+                        val below = list[from + 1]
+                        val belowH = (itemHeights[below.id] ?: 1).toFloat()
+                        if (dragOffsetY > (ownH + belowH) / 2f) {
+                            val updated = list.toMutableList().apply { add(from + 1, removeAt(from)) }
+                            latestOnChange(updated)
+                            dragOffsetY -= belowH
+                            haptics.tick()
+                        }
+                    } else if (dragOffsetY < 0f && from > 0) {
+                        val above = list[from - 1]
+                        val aboveH = (itemHeights[above.id] ?: 1).toFloat()
+                        if (dragOffsetY < -(ownH + aboveH) / 2f) {
+                            val updated = list.toMutableList().apply { add(from - 1, removeAt(from)) }
+                            latestOnChange(updated)
+                            dragOffsetY += aboveH
+                            haptics.tick()
+                        }
+                    }
+                }
+            } finally {
+                if (draggingId == id) {
+                    draggingId = null
+                    dragOffsetY = 0f
+                }
+            }
+        }
     }
 
     fun saveForm() {
@@ -179,29 +239,48 @@ fun ExamScheduleEditorDialog(
                         )
                     }
                     Spacer(Modifier.height(6.dp))
-                    if (sorted.isEmpty()) {
+                    if (entries.isEmpty()) {
                         BasicText(
                             text = "还没有考试安排，点击下方按钮添加考试时间",
                             style = TextBodySmall.copy(color = Muted)
                         )
                     } else {
-                        sorted.forEachIndexed { index, entry ->
-                            if (index > 0) {
-                                Box(
-                                    Modifier
+                        entries.forEachIndexed { index, entry ->
+                            key(entry.id) {
+                                val dragging = draggingId == entry.id
+                                val translationY = if (dragging) dragOffsetY else 0f
+                                Column(
+                                    modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(1.dp)
-                                        .background(LineSoft)
-                                )
-                            }
-                            ExamEntryRow(
-                                entry = entry,
-                                onEdit = { openEdit(entry) },
-                                onDelete = {
-                                    haptics.tap()
-                                    onChange(entries.filter { it.id != entry.id })
+                                        .onGloballyPositioned { itemHeights[entry.id] = it.size.height }
+                                        .zIndex(if (dragging) 1f else 0f)
+                                        .graphicsLayer {
+                                            this.translationY = translationY
+                                            shadowElevation = if (dragging) 8.dp.toPx() else 0f
+                                            alpha = if (dragging) 0.96f else 1f
+                                        }
+                                        .background(if (dragging) Color.White else Color.Transparent)
+                                ) {
+                                    if (index > 0) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .height(1.dp)
+                                                .background(LineSoft)
+                                        )
+                                    }
+                                    ExamEntryRow(
+                                        entry = entry,
+                                        dragging = dragging,
+                                        dragHandleModifier = dragHandleModifier(entry.id),
+                                        onEdit = { openEdit(entry) },
+                                        onDelete = {
+                                            haptics.tap()
+                                            onChange(entries.filter { it.id != entry.id })
+                                        }
+                                    )
                                 }
-                            )
+                            }
                         }
                     }
                     Spacer(Modifier.height(14.dp))
@@ -423,6 +502,8 @@ fun ExamScheduleEditorDialog(
 @Composable
 private fun ExamEntryRow(
     entry: ExamEntry,
+    dragging: Boolean,
+    dragHandleModifier: Modifier,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -430,18 +511,30 @@ private fun ExamEntryRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {
-                    haptics.tap()
-                    onEdit()
-                }
-            )
             .padding(vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(Modifier.weight(1f)) {
+        Box(
+            modifier = dragHandleModifier
+                .size(34.dp)
+                .clip(CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            DragHandleIcon(tint = if (dragging) Blue else Muted)
+        }
+        Spacer(Modifier.width(4.dp))
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {
+                        haptics.tap()
+                        onEdit()
+                    }
+                )
+        ) {
             BasicText(
                 text = entry.title,
                 style = TextStyle(
@@ -481,7 +574,7 @@ private fun ExamEntryRow(
                 )
             }
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(6.dp))
         Box(
             modifier = Modifier
                 .size(34.dp)
@@ -498,6 +591,24 @@ private fun ExamEntryRow(
                 contentDescription = "删除",
                 tint = Muted,
                 modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DragHandleIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(18.dp)) {
+        val stroke = 1.8.dp.toPx()
+        val gap = size.height / 4f
+        for (i in 0..2) {
+            val y = gap * (i + 1)
+            drawLine(
+                color = tint,
+                start = Offset(size.width * 0.2f, y),
+                end = Offset(size.width * 0.8f, y),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
             )
         }
     }

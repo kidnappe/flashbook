@@ -265,10 +265,16 @@ fun ClozeText(
         if (!latestHasNotes) return null
         val layout = layoutRef[0] ?: return null
         val hitRadius = with(density) { 16.dp.toPx() }
+        val pad = with(density) { 4.dp.toPx() }
         val hitNote = latestDisplayMarks.asReversed().firstOrNull { mark ->
             if (mark.kind != AnnotationKind.NOTE) return@firstOrNull false
-            val center = noteDotCenter(layout, mark, density.density) ?: return@firstOrNull false
-            (center - tapPos).getDistance() <= hitRadius
+            val dotHit = noteDotCenter(layout, mark, density.density)
+                ?.let { (it - tapPos).getDistance() <= hitRadius } == true
+            val areaHit = markLineRects(layout, mark.start, mark.end).any { rect ->
+                tapPos.x >= rect.left - pad && tapPos.x <= rect.right + pad &&
+                    tapPos.y >= rect.top - pad && tapPos.y <= rect.bottom + pad
+            }
+            dotHit || areaHit
         }
         val rec = hitNote?.let { mark -> latestRecords.firstOrNull { it.id == mark.recordId } } ?: return null
         val s = rec.startOffset.coerceIn(0, text.length)
@@ -286,7 +292,7 @@ fun ClozeText(
     } else {
         null
     }
-    // 蓝点点击：在 Initial 阶段抢先识别并消费整次手势，阻止外层翻牌/切卡点击层响应
+    // 文本批注区域（批注文字 + 右上角蓝点）：在 Initial 阶段抢先识别并消费整次手势，只弹批注弹窗，不触发外层翻牌/切卡
     val noteTapModifier = if (selectable) {
         Modifier.pointerInput(annotationTargetId, annotationAnchor) {
             awaitEachGesture {

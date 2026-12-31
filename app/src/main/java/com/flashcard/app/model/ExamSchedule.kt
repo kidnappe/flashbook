@@ -6,7 +6,9 @@ import com.flashcard.app.core.db.MetaDao
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 
 /** 一场考试的时间安排（支持开始-结束时间段） */
@@ -43,17 +45,33 @@ fun defaultExamEndTime(start: String): String {
     return if (end.isBefore(parsed)) "23:59" else "%02d:%02d".format(end.hour, end.minute)
 }
 
+/** 按距离当前时间的远近排序（由近到远），用于未手动排序时的默认顺序 */
+fun sortExamEntriesNearToFar(entries: List<ExamEntry>): List<ExamEntry> {
+    val now = LocalDateTime.now()
+    return entries.sortedWith(
+        compareBy<ExamEntry> { entry ->
+            val date = entry.localDate() ?: return@compareBy Long.MAX_VALUE
+            val minutes = Duration.between(now, date.atTime(entry.localTime())).toMinutes()
+            if (minutes < 0) -minutes else minutes
+        }.thenBy { it.date }.thenBy { it.time }
+    )
+}
+
 object ExamScheduleStore {
     const val KEY = "ui.exam_schedule"
     const val KEY_UPDATED_AT = "ui.exam_schedule_updated_at"
+    const val KEY_MANUAL_ORDER = "ui.exam_schedule_manual_order"
 
     /** 本机编辑或同步写入后递增，界面据此重新加载考试安排 */
     val revision = MutableStateFlow(0)
 
+    private fun hasManualOrder(context: Context): Boolean =
+        runCatching { MetaDao(AppDatabase.get(context)).get(KEY_MANUAL_ORDER) }.getOrNull() == "1"
+
     fun load(context: Context): List<ExamEntry> {
         val raw = runCatching { MetaDao(AppDatabase.get(context)).get(KEY) }.getOrNull()
             ?: return emptyList()
-        return runCatching {
+        val parsed = runCatching {
             val arr = JSONArray(raw)
             buildList {
                 for (i in 0 until arr.length()) {
@@ -76,6 +94,7 @@ object ExamScheduleStore {
                 }
             }
         }.getOrDefault(emptyList())
+        return if (hasManualOrder(context)) parsed else sortExamEntriesNearToFar(parsed)
     }
 
     fun save(context: Context, entries: List<ExamEntry>) {
@@ -96,6 +115,7 @@ object ExamScheduleStore {
             val meta = MetaDao(AppDatabase.get(context))
             meta.put(KEY, arr.toString())
             meta.put(KEY_UPDATED_AT, System.currentTimeMillis().toString())
+            meta.put(KEY_MANUAL_ORDER, "1")
         }
         revision.value = revision.value + 1
     }

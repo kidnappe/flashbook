@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+" />
   <img src="https://img.shields.io/badge/Kotlin-JVM-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin" />
   <img src="https://img.shields.io/badge/Compose-Material%203-4285F4?style=flat-square&logo=android&logoColor=white" alt="Compose" />
-  <img src="https://img.shields.io/badge/version-2.1-D6542E?style=flat-square" alt="2.1" />
+  <img src="https://img.shields.io/badge/version-2.2-D6542E?style=flat-square" alt="2.2" />
   <img src="https://img.shields.io/badge/FSRS-6-2F6A4F?style=flat-square" alt="FSRS-6" />
   <img src="https://img.shields.io/badge/offline-first-5B4B8A?style=flat-square" alt="offline-first" />
 </p>
@@ -250,11 +250,11 @@ $env:ANDROID_HOME = "<你的 Android SDK 路径>"
 $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 
 .\gradlew.bat assembleRelease --console=plain
-adb install -r app\build\outputs\apk\release\flashbook-2.1.apk
+adb install -r app\build\outputs\apk\release\flashbook-2.2.apk
 ```
 
-- 默认构建包含内置内容包（`assets/content/`）。
-- 如需**空内容包版本**（仅安装 App，内容通过导入内容包获得），可在构建前临时移出 `app/src/main/assets/content/` 与 `assets/shelf.json`，构建后恢复。
+- 默认构建包含内置内容包（`assets/content/`），产物为 `flashbook-2.2.apk`。
+- **空内容包版本**：仅保留《使用说明》PDF 作为书架上的书籍，其余内容通过导入内容包获得。构建前把 `assets/content/` 与 `assets/shelf.json` 替换为只含 `guide` 书目的最小内容包，然后执行 `.\gradlew.bat assembleRelease -PemptyContent=true`，产物为 `flashbook-2.2-empty.apk`；构建后恢复原内容包。
 - Release 包当前使用 debug 签名，便于本地安装测试；正式分发前请替换为自己的签名配置。
 
 ### 发布与更新日志
@@ -263,7 +263,7 @@ adb install -r app\build\outputs\apk\release\flashbook-2.1.apk
 
 - Release tag 建议使用 `vX.Y` 形式；
 - 正文使用 Markdown 标题（`## 分类`）与列表（`- 条目`）；
-- 无网络或暂无 Release 时回退到内置 `AppChangelog`（当前包含 2.1 更新日志）。
+- 无网络或暂无 Release 时回退到内置 `AppChangelog`（当前包含 2.2 更新日志）。
 
 ---
 
@@ -272,7 +272,7 @@ adb install -r app\build\outputs\apk\release\flashbook-2.1.apk
 ```text
 flashcard-android/
 ├─ app/
-│  ├─ build.gradle.kts                # 版本 2.1 / versionCode 12
+│  ├─ build.gradle.kts                # 版本 2.2 / versionCode 15
 │  └─ src/main/
 │     ├─ assets/
 │     │  ├─ content/                  # schema 3 内容包（manifest + books/<bookId>）

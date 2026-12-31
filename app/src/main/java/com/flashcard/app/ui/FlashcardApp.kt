@@ -162,6 +162,9 @@ private data class SearchCardOrigin(
     val waitingDue: Long?
 )
 
+/** 空内容包版本内置的《使用说明》书籍 id */
+private const val GUIDE_BOOK_ID = "guide"
+
 /** 空内容包版本启动页：引导导入内容包 */
 @Composable
 private fun EmptyContentScreen() {
@@ -230,12 +233,15 @@ fun FlashcardApp(kernel: AppKernel) {
     val meta = kernel.meta
     val allCards = remember(contentRevision) { kernel.reloadCards() }
     val context = LocalContext.current
-    if (allCards.isEmpty()) {
+    val books = remember(contentRevision) { BooksRepository.load(context) }
+    if (allCards.isEmpty() && books.isEmpty()) {
         EmptyContentScreen()
         return
     }
+    /** 使用说明书默认打开 PDF，其余书籍默认文字模式；用户切换后按偏好存储 */
+    fun isPdfMode(bookId: String): Boolean =
+        meta.get("ui.reader_pdf.$bookId")?.let { it == "1" } ?: (bookId == GUIDE_BOOK_ID)
     val haptics = rememberHaptics()
-    val books = remember(contentRevision) { BooksRepository.load(context) }
     val allExercises = remember(contentRevision) { ExerciseRepository.load(context) }
     val allObjectives = remember(contentRevision) { ObjectiveRepository.load(context) }
     val knowledge = remember(contentRevision) { KnowledgeRepository.load(context) }
@@ -835,6 +841,11 @@ fun FlashcardApp(kernel: AppKernel) {
     }
 
     fun openBookFromShelf(book: Book) {
+        if (book.id == GUIDE_BOOK_ID) {
+            // 使用说明书没有卡片，直接进入阅读器查看 PDF
+            openReader(book, null, null, AppScreen.Shelf)
+            return
+        }
         if (shelfOpenMode == ShelfOpenMode.CARDS) {
             if (hasCards(book.id)) {
                 markBookOpened(book.id)
@@ -857,6 +868,10 @@ fun FlashcardApp(kernel: AppKernel) {
 
     fun openBookFromSearch(book: Book) {
         searchOpen = false
+        if (book.id == GUIDE_BOOK_ID) {
+            openReader(book, null, null, AppScreen.Shelf)
+            return
+        }
         if (screen is AppScreen.Shelf) {
             openBookFromShelf(book)
             return
@@ -1381,7 +1396,7 @@ fun FlashcardApp(kernel: AppKernel) {
                 val book = books.firstOrNull { it.id == current.bookId }
                 if (book != null) {
                     val readerPdfMode = remember(book.id, readerPdfPrefsRevision) {
-                        meta.get("ui.reader_pdf.${book.id}") == "1"
+                        isPdfMode(book.id)
                     }
                     ReaderScreen(
                         book = book,
@@ -1399,7 +1414,7 @@ fun FlashcardApp(kernel: AppKernel) {
                         },
                         pdfMode = readerPdfMode,
                         onTogglePdfMode = {
-                            val next = meta.get("ui.reader_pdf.${book.id}") != "1"
+                            val next = !isPdfMode(book.id)
                             meta.put("ui.reader_pdf.${book.id}", if (next) "1" else "0")
                             readerPdfPrefsRevision++
                         }
@@ -1678,7 +1693,7 @@ fun FlashcardApp(kernel: AppKernel) {
             val book = books.firstOrNull { it.id == req.bookId } ?: currentBook
             if (book != null) {
                 val readerPdfMode = remember(book.id, readerPdfPrefsRevision) {
-                    meta.get("ui.reader_pdf.${book.id}") == "1"
+                    isPdfMode(book.id)
                 }
                 val overlayAlpha by animateFloatAsState(
                     targetValue = if (readerContentReady) 1f else 0f,
@@ -1708,7 +1723,7 @@ fun FlashcardApp(kernel: AppKernel) {
                         },
                         pdfMode = readerPdfMode,
                         onTogglePdfMode = {
-                            val next = meta.get("ui.reader_pdf.${book.id}") != "1"
+                            val next = !isPdfMode(book.id)
                             meta.put("ui.reader_pdf.${book.id}", if (next) "1" else "0")
                             readerPdfPrefsRevision++
                         }
