@@ -9,11 +9,19 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,6 +32,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -32,6 +42,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -52,6 +63,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.flashcard.app.core.annotate.AnnotationKind
 import com.flashcard.app.core.annotate.AnnotationRecord
 import com.flashcard.app.core.annotate.AnnotationScope
@@ -67,8 +79,17 @@ data class TextMarkUi(
     val start: Int,
     val end: Int,
     val kind: String,
-    val colorArgb: Int
+    val colorArgb: Int,
+    val recordId: String = "",
+    val payload: String = "",
+    val sourceStart: Int = start,
+    val sourceEnd: Int = end
 )
+
+const val TextNoteFillArgb = 0x162F6BFF
+val TextNoteDotColor = Color(0xFF2F6BFF)
+private const val NoteDotRadiusDp = 3.4f
+private const val NoteDotRingDp = 1.4f
 
 /** 待确认的文本选择（start/end 为块内或字段内偏移） */
 data class TextMarkSelection(
@@ -90,8 +111,33 @@ enum class TextMarkStyle(val kind: String, val label: String, val colorArgb: Int
 /** 选区放大镜跟随的触点（坐标相对所属文本组件） */
 data class TextMarkPointer(val owner: String, val position: Offset)
 
+/** 文本批注编辑草稿（新增或修改） */
+data class NoteEditorState(
+    val scope: String,
+    val targetId: String,
+    val anchor: String,
+    val blockIndex: Int,
+    val start: Int,
+    val end: Int,
+    val existingId: String? = null,
+    val initialText: String = "",
+    val quote: String? = null
+)
+
+/** 当前打开的文本批注气泡 */
+data class ActiveNoteState(
+    val record: AnnotationRecord,
+    val quote: String
+)
+
 class TextMarkController(private val store: AnnotationStore) {
     var selection by mutableStateOf<TextMarkSelection?>(null)
+        private set
+
+    var noteEditor by mutableStateOf<NoteEditorState?>(null)
+        private set
+
+    var activeNote by mutableStateOf<ActiveNoteState?>(null)
         private set
 
     /** 拖动手柄时的触点位置，用于绘制跟随放大镜 */
@@ -205,6 +251,104 @@ class TextMarkController(private val store: AnnotationStore) {
         coveredByKind(marksForSelection(sel), sel, kind)
 
     /** 按样式落库当前选择，返回是否成功；选区已被同样式标注完全覆盖时取消选中范围 */
+    private fun noteOverlapFor(sel: TextMarkSelection): AnnotationRecord? {
+        if (sel.end <= sel.start) return null
+        return store.textMarks(sel.scope, sel.targetId)
+            .asSequence()
+            .filter { rec ->
+                if (rec.kind != AnnotationKind.NOTE) return@filter false
+                val samePlace = if (sel.scope == AnnotationScope.BOOK) {
+                    rec.blockIndex == sel.blockIndex
+                } else {
+                    rec.anchor == sel.anchor
+                }
+                samePlace && rec.startOffset < sel.end && rec.endOffset > sel.start
+            }
+            .maxByOrNull { minOf(it.endOffset, sel.end) - maxOf(it.startOffset, sel.start) }
+    }
+
+    fun hasNoteFor(sel: TextMarkSelection): Boolean = noteOverlapFor(sel) != null
+
+    /** 为当前选区新增文本批注；命中已有批注时改为编辑该批注 */
+    fun beginNote(): Boolean {
+        val sel = selection ?: return false
+        if (sel.end <= sel.start) return false
+        val existing = noteOverlapFor(sel)
+        noteEditor = NoteEditorState(
+            scope = sel.scope,
+            targetId = sel.targetId,
+            anchor = sel.anchor,
+            blockIndex = sel.blockIndex,
+            start = existing?.startOffset ?: sel.start,
+            end = existing?.endOffset ?: sel.end,
+            existingId = existing?.id,
+            initialText = existing?.payload.orEmpty()
+        )
+        clear()
+        return true
+    }
+
+    fun saveNote(text: String): Boolean {
+        val draft = noteEditor ?: return false
+        val body = text.trim()
+        if (body.isEmpty()) return false
+        val ok = if (draft.existingId != null) {
+            store.updateTextMarkPayload(draft.existingId, body) != null
+        } else {
+            store.addTextMark(
+                scope = draft.scope,
+                targetId = draft.targetId,
+                anchor = draft.anchor,
+                blockIndex = draft.blockIndex,
+                start = draft.start,
+                end = draft.end,
+                kind = AnnotationKind.NOTE,
+                colorArgb = TextNoteFillArgb,
+                payload = body
+            ) != null
+        }
+        if (ok) {
+            noteEditor = null
+            activeNote = null
+        }
+        return ok
+    }
+
+    fun deleteNote(id: String) {
+        store.softDelete(listOf(id))
+        if (noteEditor?.existingId == id) noteEditor = null
+        if (activeNote?.record?.id == id) activeNote = null
+    }
+
+    fun dismissNoteEditor() {
+        noteEditor = null
+    }
+
+    fun openNote(record: AnnotationRecord, quote: String) {
+        activeNote = ActiveNoteState(record, quote)
+    }
+
+    fun editActiveNote() {
+        val active = activeNote ?: return
+        val rec = active.record
+        noteEditor = NoteEditorState(
+            scope = rec.scope,
+            targetId = rec.targetId,
+            anchor = rec.anchor,
+            blockIndex = rec.blockIndex,
+            start = rec.startOffset,
+            end = rec.endOffset,
+            existingId = rec.id,
+            initialText = rec.payload,
+            quote = active.quote
+        )
+        activeNote = null
+    }
+
+    fun closeActiveNote() {
+        activeNote = null
+    }
+
     fun apply(style: TextMarkStyle): Boolean {
         val sel = selection ?: return false
         val sameKind = if (sel.end > sel.start) {
@@ -261,7 +405,16 @@ fun mapBlockMarks(
         if (rec.blockIndex != blockIndex || rec.kind !in AnnotationKind.TEXT_KINDS) continue
         val s = (rec.startOffset - blockOffset).coerceIn(0, length)
         val e = (rec.endOffset - blockOffset).coerceIn(0, length)
-        if (e > s) result += TextMarkUi(s, e, rec.kind, rec.colorArgb)
+        if (e > s) result += TextMarkUi(
+            start = s,
+            end = e,
+            kind = rec.kind,
+            colorArgb = rec.colorArgb,
+            recordId = rec.id,
+            payload = rec.payload,
+            sourceStart = rec.startOffset,
+            sourceEnd = rec.endOffset
+        )
     }
     return result
 }
@@ -351,6 +504,51 @@ private fun DrawScope.drawMarkStroke(layout: TextLayoutResult, mark: TextMarkUi)
             }
         }
     }
+}
+
+private fun DrawScope.drawNoteFill(layout: TextLayoutResult, mark: TextMarkUi) {
+    val fill = Color(mark.colorArgb)
+    val lineColor = Color(0x552F6BFF)
+    val padY = 1.dp.toPx()
+    val lineW = 1.dp.toPx()
+    for (rect in markLineRects(layout, mark.start, mark.end)) {
+        drawRoundRect(
+            color = fill,
+            topLeft = Offset(rect.left, rect.top + padY),
+            size = Size(rect.width, (rect.height - padY * 2).coerceAtLeast(1f)),
+            cornerRadius = CornerRadius(3.dp.toPx())
+        )
+        val y = rect.bottom - lineW
+        drawLine(
+            color = lineColor,
+            start = Offset(rect.left, y),
+            end = Offset(rect.right, y),
+            strokeWidth = lineW
+        )
+    }
+}
+
+/** 文本批注右上角蓝点圆心（文本布局坐标） */
+internal fun noteDotCenter(
+    layout: TextLayoutResult,
+    mark: TextMarkUi,
+    pxPerDp: Float
+): Offset? {
+    val rects = markLineRects(layout, mark.start, mark.end)
+    val last = rects.lastOrNull() ?: return null
+    val r = NoteDotRadiusDp * pxPerDp
+    val edge = (NoteDotRingDp + 1f) * pxPerDp
+    val cx = (last.right + 1.5f * pxPerDp).coerceIn(r + edge, maxOf(r + edge, layout.size.width - r - edge))
+    val cy = (last.top + 1.5f * pxPerDp).coerceIn(r + edge, maxOf(r + edge, layout.size.height - r - edge))
+    return Offset(cx, cy)
+}
+
+private fun DrawScope.drawNoteDot(layout: TextLayoutResult, mark: TextMarkUi) {
+    val center = noteDotCenter(layout, mark, 1.dp.toPx()) ?: return
+    val r = NoteDotRadiusDp.dp.toPx()
+    val ring = NoteDotRingDp.dp.toPx()
+    drawCircle(Color.White, radius = r + ring, center = center)
+    drawCircle(TextNoteDotColor, radius = r, center = center)
 }
 
 private const val SelectionHandleRadiusDp = 7.5f
@@ -492,6 +690,7 @@ internal fun Modifier.textMarkOverlay(
         val layout = layoutProvider() ?: return@drawBehind
         for (mark in marksProvider()) {
             if (mark.kind == AnnotationKind.HIGHLIGHT) drawMarkFill(layout, mark)
+            else if (mark.kind == AnnotationKind.NOTE) drawNoteFill(layout, mark)
         }
     }
     .drawWithContent {
@@ -501,6 +700,8 @@ internal fun Modifier.textMarkOverlay(
         for (mark in marks) {
             if (mark.kind == AnnotationKind.UNDERLINE || mark.kind == AnnotationKind.CIRCLE) {
                 drawMarkStroke(layout, mark)
+            } else if (mark.kind == AnnotationKind.NOTE) {
+                drawNoteDot(layout, mark)
             } else if (mark.kind == AnnotationKind.HIGHLIGHT && mark.colorArgb == SelectionMarkColor) {
                 drawSelectionHandles(layout, mark)
             }
@@ -571,7 +772,7 @@ internal suspend fun PointerInputScope.detectTextMarkSelection(
     onBegin: (startSource: Int, endSource: Int) -> Unit,
     onUpdate: (startSource: Int, endSource: Int) -> Unit,
     haptic: () -> Unit,
-    onTap: (() -> Unit)? = null
+    onTap: ((Offset) -> Unit)? = null
 ) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
@@ -658,7 +859,7 @@ internal suspend fun PointerInputScope.detectTextMarkSelection(
             false
         }
         if (result != null) {
-            if (result && onTap != null) onTap()
+            if (result && onTap != null) onTap(downPos)
             return@awaitEachGesture
         }
         val lr = layout() ?: return@awaitEachGesture
@@ -841,6 +1042,34 @@ fun TextMarkActionBar(
                 )
             }
         }
+        if (selection.scope == AnnotationScope.CARD) {
+            val hasNote = controller.hasNoteFor(selection)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (hasNote) Color(0xFF3B82F6) else Color.Transparent)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {
+                            haptics.tap()
+                            controller.beginNote()
+                        }
+                    )
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                BasicText(
+                    text = "文本",
+                    style = TextStyle(
+                        fontFamily = AppFont,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White
+                    )
+                )
+            }
+        }
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(14.dp))
@@ -863,6 +1092,215 @@ fun TextMarkActionBar(
                     color = Color(0xFFB9C2D2)
                 )
             )
+        }
+    }
+}
+
+@Composable
+private fun NoteActionText(
+    label: String,
+    color: Color,
+    background: Color = Color.Transparent,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(background)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        BasicText(
+            text = label,
+            style = TextStyle(
+                fontFamily = AppFont,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = color
+            )
+        )
+    }
+}
+
+/** 文本批注输入/编辑弹窗 */
+@Composable
+fun TextNoteEditorDialog(controller: TextMarkController) {
+    val editor = controller.noteEditor ?: return
+    var text by remember(editor) { mutableStateOf(editor.initialText) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(editor) {
+        runCatching { focus.requestFocus() }
+    }
+    Dialog(onDismissRequest = { controller.dismissNoteEditor() }) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFFFDFCF8))
+                .padding(18.dp)
+        ) {
+            BasicText(
+                text = "文本批注",
+                style = TextStyle(
+                    fontFamily = AppFont,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF1F2937)
+                )
+            )
+            if (!editor.quote.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
+                BasicText(
+                    text = editor.quote,
+                    style = TextStyle(
+                        fontFamily = AppFont,
+                        fontSize = 12.5.sp,
+                        color = Color(0xFF6B7385)
+                    ),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFFF1F3F8))
+                    .padding(horizontal = 11.dp, vertical = 10.dp)
+            ) {
+                if (text.isEmpty()) {
+                    BasicText(
+                        text = "输入批注",
+                        style = TextStyle(
+                            fontFamily = AppFont,
+                            fontSize = 14.sp,
+                            color = Color(0xFF9AA2B2)
+                        )
+                    )
+                }
+                BasicTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focus),
+                    textStyle = TextStyle(
+                        fontFamily = AppFont,
+                        fontSize = 14.sp,
+                        color = Color(0xFF1F2937)
+                    ),
+                    cursorBrush = SolidColor(Color(0xFF2F6BFF)),
+                    maxLines = 4
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End
+            ) {
+                if (editor.existingId != null) {
+                    NoteActionText(
+                        label = "删除",
+                        color = Color(0xFFD14343)
+                    ) { controller.deleteNote(editor.existingId) }
+                    Spacer(Modifier.width(4.dp))
+                }
+                NoteActionText(
+                    label = "取消",
+                    color = Color(0xFF6B7385)
+                ) { controller.dismissNoteEditor() }
+                Spacer(Modifier.width(4.dp))
+                NoteActionText(
+                    label = "保存",
+                    color = Color.White,
+                    background = Color(0xFF2F6BFF)
+                ) {
+                    if (controller.saveNote(text)) Unit
+                }
+            }
+        }
+    }
+}
+
+/** 点击蓝点后显示的文本批注气泡 */
+@Composable
+fun TextNotePopup(controller: TextMarkController) {
+    val active = controller.activeNote ?: return
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = { controller.closeActiveNote() }
+            ),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 72.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xF21F2937))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(horizontal = 15.dp, vertical = 12.dp)
+        ) {
+            val quote = active.quote.trim()
+            if (quote.isNotEmpty()) {
+                BasicText(
+                    text = quote,
+                    style = TextStyle(
+                        fontFamily = AppFont,
+                        fontSize = 12.5.sp,
+                        color = Color(0xFFAEB7C9)
+                    ),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(5.dp))
+            }
+            BasicText(
+                text = active.record.payload,
+                style = TextStyle(
+                    fontFamily = AppFont,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                NoteActionText(
+                    label = "删除",
+                    color = Color(0xFFFF8A80)
+                ) { controller.deleteNote(active.record.id) }
+                NoteActionText(
+                    label = "修改",
+                    color = Color(0xFF8AB4FF)
+                ) { controller.editActiveNote() }
+                NoteActionText(
+                    label = "关闭",
+                    color = Color(0xFFB9C2D2)
+                ) { controller.closeActiveNote() }
+            }
         }
     }
 }

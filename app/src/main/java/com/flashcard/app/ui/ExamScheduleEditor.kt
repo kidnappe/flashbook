@@ -50,7 +50,9 @@ import com.flashcard.app.R
 import com.flashcard.app.model.ExamEntry
 import com.flashcard.app.model.defaultExamEndTime
 import com.flashcard.app.model.formatExamDate
+import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.util.UUID
 
@@ -71,7 +73,14 @@ fun ExamScheduleEditorDialog(
     var draftNote by remember { mutableStateOf("") }
 
     val sorted = remember(entries) {
-        entries.sortedWith(compareBy({ it.date }, { it.time }))
+        val now = LocalDateTime.now()
+        entries.sortedWith(
+            compareBy<ExamEntry> { entry ->
+                val date = entry.localDate() ?: return@compareBy Long.MAX_VALUE
+                val minutes = Duration.between(now, date.atTime(entry.localTime())).toMinutes()
+                if (minutes < 0) -minutes else minutes
+            }.thenBy { it.date }.thenBy { it.time }
+        )
     }
 
     fun openCreate() {

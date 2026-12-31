@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+" />
   <img src="https://img.shields.io/badge/Kotlin-JVM-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin" />
   <img src="https://img.shields.io/badge/Compose-Material%203-4285F4?style=flat-square&logo=android&logoColor=white" alt="Compose" />
-  <img src="https://img.shields.io/badge/version-2.0-D6542E?style=flat-square" alt="2.0" />
+  <img src="https://img.shields.io/badge/version-2.1-D6542E?style=flat-square" alt="2.1" />
   <img src="https://img.shields.io/badge/FSRS-6-2F6A4F?style=flat-square" alt="FSRS-6" />
   <img src="https://img.shields.io/badge/offline-first-5B4B8A?style=flat-square" alt="offline-first" />
 </p>
@@ -250,7 +250,7 @@ $env:ANDROID_HOME = "<你的 Android SDK 路径>"
 $env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
 
 .\gradlew.bat assembleRelease --console=plain
-adb install -r app\build\outputs\apk\release\flashbook-2.0.apk
+adb install -r app\build\outputs\apk\release\flashbook-2.1.apk
 ```
 
 - 默认构建包含内置内容包（`assets/content/`）。
@@ -263,7 +263,7 @@ adb install -r app\build\outputs\apk\release\flashbook-2.0.apk
 
 - Release tag 建议使用 `vX.Y` 形式；
 - 正文使用 Markdown 标题（`## 分类`）与列表（`- 条目`）；
-- 无网络或暂无 Release 时回退到内置 `AppChangelog`（当前包含 2.0 更新日志）。
+- 无网络或暂无 Release 时回退到内置 `AppChangelog`（当前包含 2.1 更新日志）。
 
 ---
 
@@ -272,7 +272,7 @@ adb install -r app\build\outputs\apk\release\flashbook-2.0.apk
 ```text
 flashcard-android/
 ├─ app/
-│  ├─ build.gradle.kts                # 版本 2.0 / versionCode 11
+│  ├─ build.gradle.kts                # 版本 2.1 / versionCode 12
 │  └─ src/main/
 │     ├─ assets/
 │     │  ├─ content/                  # schema 3 内容包（manifest + books/<bookId>）

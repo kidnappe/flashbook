@@ -492,33 +492,42 @@ private fun CardFace(
     }
 }
 
-/** 卡片来源标签（如「课件」），多个标签合并在同一个圆角标签内。 */
+/** 卡片来源标签（如「课件」）；「重点」单独使用强调色，紧跟类型标签之后。 */
 @Composable
 internal fun CardMetaBadge(tags: List<String>) {
     val skin = LocalCardSkin.current
     val accent = LocalCardAccent.current
-    val bg = if (!skin.holo || accent.warm) Color(0xFFE4F6F2) else skin.tagBg
-    val fg = if (!skin.holo || accent.warm) Color(0xFF0E7C70) else skin.tagInk
-    Box(
-        modifier = Modifier
-            .height(22.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(bg)
-            .then(
-                if (skin.holo) {
-                    Modifier.border(1.5.dp, skin.borderColor, RoundedCornerShape(6.dp))
-                } else {
-                    Modifier
-                }
-            )
-            .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            for (tag in tags) {
+        for (tag in tags) {
+            val important = tag == "重点"
+            val bg = when {
+                important -> Color(0xFFFFE6DC)
+                !skin.holo || accent.warm -> Color(0xFFE4F6F2)
+                else -> skin.tagBg
+            }
+            val fg = when {
+                important -> Color(0xFFC2410C)
+                !skin.holo || accent.warm -> Color(0xFF0E7C70)
+                else -> skin.tagInk
+            }
+            Box(
+                modifier = Modifier
+                    .height(22.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(bg)
+                    .then(
+                        when {
+                            important -> Modifier.border(1.dp, Color(0xFFF0B49A), RoundedCornerShape(6.dp))
+                            skin.holo -> Modifier.border(1.5.dp, skin.borderColor, RoundedCornerShape(6.dp))
+                            else -> Modifier
+                        }
+                    )
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 BasicText(
                     text = tag,
                     style = TextStyle(

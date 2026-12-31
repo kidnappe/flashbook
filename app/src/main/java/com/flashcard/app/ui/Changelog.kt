@@ -15,6 +15,28 @@ data class ChangelogRelease(
 /** 应用更新日志，按版本倒序排列，展示在设置页“关于 → 更新日志” */
 val AppChangelog: List<ChangelogRelease> = listOf(
     ChangelogRelease(
+        version = "2.1",
+        date = "2026-12-31",
+        title = "文本批注与体验修复",
+        sections = listOf(
+            ChangelogSection(
+                "卡片标注",
+                listOf(
+                    "卡片文本标记新增「文本」批注：选中文字后填写批注，原文显示浅蓝底与右上角蓝点",
+                    "点击蓝点可查看、修改或删除批注，批注纳入同步"
+                )
+            ),
+            ChangelogSection(
+                "修复",
+                listOf(
+                    "考试安排编辑页事件按由近到远排序",
+                    "修复直接进入卡片页按返回键退出应用的问题",
+                    "修复导入内容包后书籍封面不显示的问题"
+                )
+            )
+        )
+    ),
+    ChangelogRelease(
         version = "2.0",
         date = "2026-12-31",
         title = "内容包、笔迹标注、习题与 PDF 阅读",

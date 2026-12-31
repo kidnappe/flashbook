@@ -1,5 +1,6 @@
 package com.flashcard.app.ui
 
+import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -65,8 +66,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -167,6 +170,21 @@ fun bookCoverRes(bookId: String): Int? = when (bookId) {
     else -> null
 }
 
+/** 内容包自带的封面图（books/<id>/cover.jpg 等），导入内容包后立即可用 */
+@Composable
+fun contentCoverBitmap(bookId: String): ImageBitmap? {
+    val context = LocalContext.current
+    val store = remember(context) { ContentStore.get(context) }
+    val revision by store.revision.collectAsState()
+    return remember(bookId, revision) {
+        runCatching {
+            store.coverImageBytes(bookId)?.let { bytes ->
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            }
+        }.getOrNull()
+    }
+}
+
 @Composable
 fun BookCover(
     book: Book,
@@ -175,14 +193,24 @@ fun BookCover(
 ) {
     val shape = RoundedCornerShape(if (compact) 8.dp else 11.dp)
     val coverRes = bookCoverRes(book.id)
-    if (coverRes != null) {
+    val packCover = contentCoverBitmap(book.id)
+    if (packCover != null || coverRes != null) {
         Box(modifier = modifier.clip(shape)) {
-            Image(
-                painter = painterResource(coverRes),
-                contentDescription = book.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (packCover != null) {
+                Image(
+                    bitmap = packCover,
+                    contentDescription = book.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (coverRes != null) {
+                Image(
+                    painter = painterResource(coverRes),
+                    contentDescription = book.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             Box(
                 modifier = Modifier
                     .matchParentSize()

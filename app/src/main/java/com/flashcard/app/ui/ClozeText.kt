@@ -15,10 +15,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -26,6 +28,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flashcard.app.core.annotate.AnnotationKind
 import com.flashcard.app.core.annotate.AnnotationScope
@@ -99,6 +102,7 @@ fun ClozeText(
     val haptics = rememberHaptics()
     val owner = remember { UUID.randomUUID().toString() }
     val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
 
     // 监听标注变化，读取当前卡片字段/子项的文本标注
     val emptyRevision = remember { MutableStateFlow(0) }
@@ -168,7 +172,16 @@ fun ClozeText(
     val displayMarks = ArrayList<TextMarkUi>(records.size + 1)
     for (rec in records) {
         val range = sourceRangeToRendered(built.annToSrc, rec.startOffset, rec.endOffset) ?: continue
-        displayMarks += TextMarkUi(range.first, range.second, rec.kind, rec.colorArgb)
+        displayMarks += TextMarkUi(
+            start = range.first,
+            end = range.second,
+            kind = rec.kind,
+            colorArgb = rec.colorArgb,
+            recordId = rec.id,
+            payload = rec.payload,
+            sourceStart = rec.startOffset,
+            sourceEnd = rec.endOffset
+        )
     }
     if (pendingMark != null) displayMarks += pendingMark
 
@@ -240,6 +253,37 @@ fun ClozeText(
 
     // 长按选字添加标注（手机端 / 平板未开启笔模式时）
     val selectable = controller != null && annotationTargetId != null && annotationAnchor != null && !penMode
+    val hasNotes = records.any { it.kind == AnnotationKind.NOTE }
+    val fallbackTapEnabled = clozes.isEmpty() && tapToFallback && fallbackTap != null
+    val onTextTap: ((Offset) -> Unit)? = if (hasNotes || fallbackTapEnabled) {
+        { tapPos ->
+            val layout = layoutRef[0]
+            val hitNote = if (hasNotes && layout != null && controller != null) {
+                val hitRadius = with(density) { 16.dp.toPx() }
+                displayMarks.asReversed().firstOrNull { mark ->
+                    if (mark.kind != AnnotationKind.NOTE) return@firstOrNull false
+                    val center = noteDotCenter(layout, mark, density.density) ?: return@firstOrNull false
+                    (center - tapPos).getDistance() <= hitRadius
+                }
+            } else {
+                null
+            }
+            if (hitNote != null) {
+                val rec = records.firstOrNull { it.id == hitNote.recordId }
+                if (rec != null && controller != null) {
+                    val s = rec.startOffset.coerceIn(0, text.length)
+                    val e = rec.endOffset.coerceIn(s, text.length)
+                    controller.openNote(rec, text.substring(s, e))
+                }
+            } else if (controller?.selection != null) {
+                controller?.clear()
+            } else if (fallbackTapEnabled) {
+                fallbackTap?.invoke()
+            }
+        }
+    } else {
+        null
+    }
     val selectionModifier = if (selectable) {
         Modifier.pointerInput(annotationTargetId, annotationAnchor, built) {
             detectTextMarkSelection(
@@ -276,17 +320,7 @@ fun ClozeText(
                 },
                 onUpdate = { s, e -> controller?.update(s, e) },
                 haptic = { haptic.confirm() },
-                onTap = if (clozes.isEmpty() && tapToFallback && fallbackTap != null) {
-                    {
-                        if (controller?.selection != null) {
-                            controller?.clear()
-                        } else {
-                            fallbackTap.invoke()
-                        }
-                    }
-                } else {
-                    null
-                }
+                onTap = onTextTap
             )
         }
     } else {

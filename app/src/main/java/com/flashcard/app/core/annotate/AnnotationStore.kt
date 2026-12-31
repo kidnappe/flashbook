@@ -116,7 +116,7 @@ class AnnotationStore(private val dao: AnnotationDao) {
         return record
     }
 
-    /** 新增一条文本标注（荧光/横线/圈选） */
+    /** 新增一条文本标注（荧光/横线/圈选/文本批注） */
     @Synchronized
     fun addTextMark(
         scope: String,
@@ -127,6 +127,7 @@ class AnnotationStore(private val dao: AnnotationDao) {
         end: Int,
         kind: String,
         colorArgb: Int,
+        payload: String = "",
         now: Long = System.currentTimeMillis()
     ): AnnotationRecord? {
         if (end <= start) return null
@@ -139,6 +140,7 @@ class AnnotationStore(private val dao: AnnotationDao) {
             startOffset = start,
             endOffset = end,
             kind = kind,
+            payload = payload,
             colorArgb = colorArgb,
             createdAt = now,
             updatedAt = now
@@ -147,6 +149,21 @@ class AnnotationStore(private val dao: AnnotationDao) {
         cache = null
         _revision.value = _revision.value + 1
         return record
+    }
+
+    /** 修改已有文本批注的内容 */
+    @Synchronized
+    fun updateTextMarkPayload(
+        id: String,
+        payload: String,
+        now: Long = System.currentTimeMillis()
+    ): AnnotationRecord? {
+        val existing = all().firstOrNull { it.id == id && !it.deleted } ?: return null
+        val updated = existing.copy(payload = payload, updatedAt = now)
+        dao.upsert(updated)
+        cache = null
+        _revision.value = _revision.value + 1
+        return updated
     }
 
     /** 软删除（写入墓碑，供同步合并） */

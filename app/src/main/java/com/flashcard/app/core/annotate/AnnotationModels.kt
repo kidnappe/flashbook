@@ -12,8 +12,9 @@ object AnnotationKind {
     const val HIGHLIGHT = "highlight"
     const val UNDERLINE = "underline"
     const val CIRCLE = "circle"
+    const val NOTE = "note"
 
-    val TEXT_KINDS = setOf(HIGHLIGHT, UNDERLINE, CIRCLE)
+    val TEXT_KINDS = setOf(HIGHLIGHT, UNDERLINE, CIRCLE, NOTE)
 }
 
 /** 书籍墨迹页锚点前缀：a:标题锚点 / b:页首块索引 */

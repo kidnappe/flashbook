@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
-  "contentVersion": 18,
-  "generatedAt": "2026-12-31 00:00:00",
+  "contentVersion": 31,
+  "generatedAt": "2026-12-31 20:06:47",
   "scope": "full",
   "bookIds": [
     "marx_philosophy",
@@ -26,8 +26,8 @@
       ]
     },
     "marx_political_economy": {
-      "bookVersion": 1,
-      "contentHash": "sha256:b62d59d4f3cc22dd7d77b9e8bba579358ec71fb91c2085779f3bb1484ba2564f",
+      "bookVersion": 2,
+      "contentHash": "sha256:de41277abcaca267cab503fc2c60e90a047aeba8a2c0bed68f9b7d4bf5fe703b",
       "files": [
         "books/marx_political_economy/book.md",
         "books/marx_political_economy/cards.json",
@@ -130,11 +130,11 @@
     "books/sociology/pdf/sociology_index.json",
     "books/sociology/relations.json"
   ],
-  "contentHash": "sha256:054d5fae30286291f7af8f96945dcc70451bbef7ed0314bcb72ba0365da4f72c",
+  "contentHash": "sha256:ed9ee2f15a2a76b92edfb05d977bb5ed05f37d9777a85dee709c2005d899544a",
   "counts": {
     "cards": 783,
     "concepts": 3693,
     "relations": 4780,
-    "clozeBlocks": 1594
+    "clozeBlocks": 1021
   }
 }

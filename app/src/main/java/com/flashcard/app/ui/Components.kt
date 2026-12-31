@@ -169,12 +169,20 @@ fun TopBar(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         val coverRes = bookCoverRes(book.id)
+                                        val packCover = contentCoverBitmap(book.id)
                                         Box(
                                             modifier = Modifier
                                                 .size(32.dp)
                                                 .clip(RoundedCornerShape(8.dp))
                                         ) {
-                                            if (coverRes != null) {
+                                            if (packCover != null) {
+                                                Image(
+                                                    bitmap = packCover,
+                                                    contentDescription = null,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else if (coverRes != null) {
                                                 Image(
                                                     painter = painterResource(coverRes),
                                                     contentDescription = null,

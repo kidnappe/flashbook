@@ -28,14 +28,16 @@ object BooksRepository {
     fun load(context: Context): List<Book> {
         // shelf.json 属于 App，仅决定书架排序偏好；实际有哪些书由内容包 manifest 决定。
         // 新增教材自动追加到书架，删除教材自动从书架消失。
-        val shelfText = context.assets.open("shelf.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
-        val shelfArray = JSONObject(shelfText).getJSONArray("books")
-        val shelfOrder = buildList {
-            for (i in 0 until shelfArray.length()) {
-                val id = shelfArray.optString(i).trim()
-                if (id.isNotEmpty()) add(id)
+        val shelfOrder = runCatching {
+            val shelfText = context.assets.open("shelf.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val shelfArray = JSONObject(shelfText).getJSONArray("books")
+            buildList {
+                for (i in 0 until shelfArray.length()) {
+                    val id = shelfArray.optString(i).trim()
+                    if (id.isNotEmpty()) add(id)
+                }
             }
-        }
+        }.getOrDefault(emptyList())
         val store = com.flashcard.app.core.content.ContentStore.get(context)
         store.ensureSeeded()
         val available = store.localManifest()?.books?.keys ?: emptySet()

@@ -158,6 +158,16 @@ class ContentStore private constructor(
         return context.assets.open("$ASSET_ROOT/$relative").use { it.readBytes() }
     }
 
+    /** 读取内容包内封面图（books/<bookId>/cover.jpg|jpeg|png|webp），缺失时返回 null。 */
+    fun coverImageBytes(bookId: String): ByteArray? {
+        for (ext in listOf("jpg", "jpeg", "png", "webp")) {
+            val relative = "books/$bookId/cover.$ext"
+            if (!exists(relative)) continue
+            runCatching { return readBytes(relative) }
+        }
+        return null
+    }
+
     /** 启动时调用：本地缺失、schema 升级或内置整包版本更新时，用资产内容包写入本地。 */
     fun ensureSeeded() {
         val local = localManifest()

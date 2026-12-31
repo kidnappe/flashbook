@@ -6,6 +6,8 @@ import android.content.ContextWrapper
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animate
@@ -64,6 +66,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flashcard.app.core.AppKernel
+import com.flashcard.app.core.content.ContentImportResult
+import com.flashcard.app.core.content.ContentStore
 import com.flashcard.app.core.db.MetaDao
 import com.flashcard.app.core.fsrs.Rating
 import com.flashcard.app.model.Book
@@ -158,13 +162,78 @@ private data class SearchCardOrigin(
     val waitingDue: Long?
 )
 
+/** 空内容包版本启动页：引导导入内容包 */
+@Composable
+private fun EmptyContentScreen() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: return@runCatching ContentImportResult(false, "无法读取所选内容包文件")
+                    stream.use { ContentStore.get(context).importZip(it) }
+                }.getOrElse { ContentImportResult(false, "导入失败：${it.message}") }
+            }
+            Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.White)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Column(
+            modifier = Modifier.align(Alignment.Center),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            BasicText(
+                text = "纸牌书",
+                style = TextStyle(
+                    fontFamily = AppFont,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Ink
+                )
+            )
+            Spacer(Modifier.height(10.dp))
+            BasicText(
+                text = "尚未导入内容包",
+                style = TextStyle(fontFamily = AppFont, fontSize = 14.sp, color = Ink2)
+            )
+            Spacer(Modifier.height(20.dp))
+            BasicText(
+                text = "导入内容包",
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Blue)
+                    .clickable { picker.launch(arrayOf("*/*")) }
+                    .padding(horizontal = 24.dp, vertical = 11.dp),
+                style = TextStyle(
+                    fontFamily = AppFont,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+            )
+        }
+    }
+}
+
 @Composable
 fun FlashcardApp(kernel: AppKernel) {
     val contentRevision by kernel.contentRevision.collectAsState()
     val meta = kernel.meta
     val allCards = remember(contentRevision) { kernel.reloadCards() }
-    if (allCards.isEmpty()) return
     val context = LocalContext.current
+    if (allCards.isEmpty()) {
+        EmptyContentScreen()
+        return
+    }
     val haptics = rememberHaptics()
     val books = remember(contentRevision) { BooksRepository.load(context) }
     val allExercises = remember(contentRevision) { ExerciseRepository.load(context) }
@@ -215,7 +284,13 @@ fun FlashcardApp(kernel: AppKernel) {
         bookCards.filter { it.id in examCardIds }.map { it.id }.toSet()
     }
     var examOnly by remember { mutableStateOf(meta.get("ui.exam_only") == "1") }
-    val showExamToggle = bookExamCardIds.size < bookCards.size
+    val showExamToggle = bookExamCardIds.isNotEmpty() && bookExamCardIds.size < bookCards.size
+    LaunchedEffect(showExamToggle) {
+        if (!showExamToggle && examOnly) {
+            examOnly = false
+            meta.put("ui.exam_only", "0")
+        }
+    }
     val visibleBookCards = remember(bookCards, examOnly, bookExamCardIds) {
         if (examOnly) bookCards.filter { it.id in bookExamCardIds } else bookCards
     }
@@ -988,20 +1063,7 @@ fun FlashcardApp(kernel: AppKernel) {
         lastShelfBackAt = 0L
     }
 
-    BackHandler(
-        enabled = readerRequest != null ||
-            knowledgeStack.isNotEmpty() ||
-            settingsOpen ||
-            syncOpen ||
-            favoriteOpen ||
-            examDocId != null ||
-            tocOpen ||
-            searchOpen ||
-            screen !is AppScreen.Review ||
-            reviewReturn != null ||
-            exerciseReturn ||
-            searchReturn
-    ) {
+    BackHandler(enabled = true) {
         when {
             readerRequest != null -> readerRequest = null
             knowledgeStack.isNotEmpty() -> closeKnowledgeNode()
@@ -1691,6 +1753,8 @@ fun FlashcardApp(kernel: AppKernel) {
                 .navigationBarsPadding()
                 .padding(bottom = if (readerRequest != null) 108.dp else 132.dp)
         )
+        TextNoteEditorDialog(controller = textMarkController)
+        TextNotePopup(controller = textMarkController)
     }
     }
 }
