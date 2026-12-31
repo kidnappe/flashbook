@@ -27,6 +27,12 @@ val AppChangelog: List<ChangelogRelease> = listOf(
                 )
             ),
             ChangelogSection(
+                "内容导入",
+                listOf(
+                    "单书增量包支持只更新部分文件，无需重复携带教材 PDF"
+                )
+            ),
+            ChangelogSection(
                 "修复",
                 listOf(
                     "考试安排编辑页事件按由近到远排序",

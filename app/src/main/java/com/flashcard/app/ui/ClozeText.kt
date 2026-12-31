@@ -31,6 +31,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flashcard.app.core.annotate.AnnotationKind
+import com.flashcard.app.core.annotate.AnnotationRecord
 import com.flashcard.app.core.annotate.AnnotationScope
 import com.flashcard.app.model.ClozeBlock
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -255,27 +256,45 @@ fun ClozeText(
     val selectable = controller != null && annotationTargetId != null && annotationAnchor != null && !penMode
     val hasNotes = records.any { it.kind == AnnotationKind.NOTE }
     val fallbackTapEnabled = clozes.isEmpty() && tapToFallback && fallbackTap != null
-    val onTextTap: ((Offset) -> Unit)? = if (hasNotes || fallbackTapEnabled) {
-        { tapPos ->
+    val findNoteHit: (Offset) -> Pair<AnnotationRecord, String>? = { tapPos ->
+        if (!hasNotes) {
+            null
+        } else {
             val layout = layoutRef[0]
-            val hitNote = if (hasNotes && layout != null && controller != null) {
+            if (layout == null) {
+                null
+            } else {
                 val hitRadius = with(density) { 16.dp.toPx() }
-                displayMarks.asReversed().firstOrNull { mark ->
+                val hitNote = displayMarks.asReversed().firstOrNull { mark ->
                     if (mark.kind != AnnotationKind.NOTE) return@firstOrNull false
                     val center = noteDotCenter(layout, mark, density.density) ?: return@firstOrNull false
                     (center - tapPos).getDistance() <= hitRadius
                 }
-            } else {
-                null
-            }
-            if (hitNote != null) {
-                val rec = records.firstOrNull { it.id == hitNote.recordId }
-                if (rec != null && controller != null) {
-                    val s = rec.startOffset.coerceIn(0, text.length)
-                    val e = rec.endOffset.coerceIn(s, text.length)
-                    controller.openNote(rec, text.substring(s, e))
+                val rec = hitNote?.let { mark -> records.firstOrNull { it.id == mark.recordId } }
+                rec?.let {
+                    val s = it.startOffset.coerceIn(0, text.length)
+                    val e = it.endOffset.coerceIn(s, text.length)
+                    it to text.substring(s, e)
                 }
-            } else if (controller?.selection != null) {
+            }
+        }
+    }
+    val onTextTapDown: ((Offset) -> Boolean)? = if (hasNotes) {
+        { tapPos ->
+            val hit = findNoteHit(tapPos)
+            if (hit != null && controller != null) {
+                controller.openNote(hit.first, hit.second)
+                true
+            } else {
+                false
+            }
+        }
+    } else {
+        null
+    }
+    val onTextTap: ((Offset) -> Unit)? = if (hasNotes || fallbackTapEnabled) {
+        {
+            if (controller?.selection != null) {
                 controller?.clear()
             } else if (fallbackTapEnabled) {
                 fallbackTap?.invoke()
@@ -320,7 +339,8 @@ fun ClozeText(
                 },
                 onUpdate = { s, e -> controller?.update(s, e) },
                 haptic = { haptic.confirm() },
-                onTap = onTextTap
+                onTap = onTextTap,
+                onTapDown = onTextTapDown
             )
         }
     } else {

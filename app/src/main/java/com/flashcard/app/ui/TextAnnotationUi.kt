@@ -325,6 +325,7 @@ class TextMarkController(private val store: AnnotationStore) {
     }
 
     fun openNote(record: AnnotationRecord, quote: String) {
+        clear()
         activeNote = ActiveNoteState(record, quote)
     }
 
@@ -772,7 +773,8 @@ internal suspend fun PointerInputScope.detectTextMarkSelection(
     onBegin: (startSource: Int, endSource: Int) -> Unit,
     onUpdate: (startSource: Int, endSource: Int) -> Unit,
     haptic: () -> Unit,
-    onTap: ((Offset) -> Unit)? = null
+    onTap: ((Offset) -> Unit)? = null,
+    onTapDown: ((Offset) -> Boolean)? = null
 ) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
@@ -784,6 +786,17 @@ internal suspend fun PointerInputScope.detectTextMarkSelection(
             return@awaitEachGesture
         }
         val downPos = down.position
+        // 命中批注蓝点时立即消费按下与抬起，避免外层翻牌/换卡手势同时响应
+        if (onTapDown?.invoke(downPos) == true) {
+            down.consume()
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Main)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                change.consume()
+                if (!change.pressed) break
+            }
+            return@awaitEachGesture
+        }
         val slop = viewConfiguration.touchSlop
         val srcText = sourceText()
         if (srcText.isEmpty()) return@awaitEachGesture

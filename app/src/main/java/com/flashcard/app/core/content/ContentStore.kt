@@ -382,10 +382,25 @@ class ContentStore private constructor(
                 entry.bookVersion > old.bookVersion ||
                 (entry.bookVersion == old.bookVersion && entry.contentHash != old.contentHash && entry.contentHash > old.contentHash)
             if (!newer) continue
+            if (old == null && entry.files.none { it.endsWith("/meta.json") }) {
+                return ContentImportResult(false, "教材 $bookId 缺少基础文件，请先导入完整教材包")
+            }
+            val oldFiles = old?.files.orEmpty().toSet()
+            val incomingFiles = entry.files.toSet()
+            val partialUpdate = old != null && oldFiles.containsAll(incomingFiles) && incomingFiles.size < oldFiles.size
             for (name in entry.files) {
                 allBytes[name] = incomingEntries.getValue(name)
             }
-            baseBooks[bookId] = entry
+            if (partialUpdate) {
+                val mergedBookFiles = (oldFiles + incomingFiles).sorted()
+                val bookBytes = mergedBookFiles.associateWith { allBytes.getValue(it) }
+                baseBooks[bookId] = entry.copy(
+                    files = mergedBookFiles,
+                    contentHash = contentDigest(bookBytes, mergedBookFiles)
+                )
+            } else {
+                baseBooks[bookId] = entry
+            }
             applied.add(bookId)
         }
         if (applied.isEmpty()) {
